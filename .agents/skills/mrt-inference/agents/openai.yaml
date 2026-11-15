@@ -1,0 +1,4 @@
+interface:
+  display_name: "MRT 推論細則"
+  short_description: "核對 MRT 完整推論、原始輸入保留、模型時序與追蹤補償"
+  default_prompt: "使用 $mrt-inference 檢查完整推論、鏡頭輸入保留及模型時序。"

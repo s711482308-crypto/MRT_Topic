@@ -180,3 +180,11 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
+# Local tooling and generated MRT assets
+node_modules/
+assets/frontend/dist/
+assets/backend/sources/
+assets/backend/input-cache/
+assets/backend/runs/
+*.tsbuildinfo
+

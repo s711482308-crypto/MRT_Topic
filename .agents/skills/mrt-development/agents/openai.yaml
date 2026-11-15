@@ -1,0 +1,4 @@
+interface:
+  display_name: "MRT 開發方向"
+  short_description: "掌握 MRT 全域開發與操作方向，按任務選擇架構或專題技能"
+  default_prompt: "使用 $mrt-development 選擇本次工作需要的大方向與專題技能。"

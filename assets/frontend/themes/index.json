@@ -1,0 +1,15 @@
+{
+  "default": "light",
+  "themes": [
+    {
+      "id": "light",
+      "labelKey": "themeLight",
+      "file": "light.json"
+    },
+    {
+      "id": "dark",
+      "labelKey": "themeDark",
+      "file": "dark.json"
+    }
+  ]
+}

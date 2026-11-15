@@ -1,0 +1,143 @@
+{
+  "input": {
+    "queue_capacity": 8
+  },
+  "capabilities": {
+    "person_detection": true,
+    "tracking": true,
+    "holder_association": true,
+    "reid": false
+  },
+  "limitations": [
+    "coco_objects_only",
+    "run_local_tracking"
+  ],
+  "detector": {
+    "class": "app.detectors.yolo:YoloDetector",
+    "options": {
+      "model_path": "assets/model/yolo26n.pt",
+      "confidence": {
+        "$runtime": "confidence"
+      },
+      "image_size": 640,
+      "device": {
+        "$runtime": "device"
+      },
+      "labels": {
+        "$concat": [
+          {
+            "$ref": "parameters.person_labels"
+          },
+          {
+            "$ref": "parameters.threat_labels"
+          }
+        ]
+      },
+      "torch_threads": 4
+    }
+  },
+  "tracker": {
+    "class": "app.tracking.iou:IoUTracker",
+    "options": {
+      "minimum_iou": 0.25,
+      "max_absence_seconds": 2.0
+    }
+  },
+  "association": {
+    "class": "app.association.overlap:OverlapAssociator",
+    "options": {
+      "minimum_overlap": 0.15
+    }
+  },
+  "alerts": {
+    "class": "app.alerts.signals:SignalAlertPolicy",
+    "options": {
+      "levels": {
+        "none": "normal",
+        "single": "alert",
+        "combined": "extreme"
+      }
+    }
+  },
+  "action": {
+    "class": "app.actions.onnx:ActionAnalyzer",
+    "options": {
+      "model_path": "assets/model/stdet.onnx",
+      "label_path": "assets/model/ava_action_list.pbtxt",
+      "config_path": "assets/model/stdet.config.json"
+    }
+  },
+  "pipeline": {
+    "class": "app.pipelines.threat:FrameAnalyzer",
+    "options": {
+      "person_labels": {
+        "$ref": "parameters.person_labels"
+      },
+      "threat_labels": {
+        "$ref": "parameters.threat_labels"
+      },
+      "threat_memory_seconds": 3.0
+    },
+    "dependencies": {
+      "detector": "motion_detector",
+      "tracker": "tracker",
+      "associator": "association",
+      "action_recognizer": "action",
+      "alert_policy": "alerts"
+    }
+  },
+  "defaults": {
+    "confidence": 0.35,
+    "device": "cpu"
+  },
+  "parameters": {
+    "person_labels": [
+      "person"
+    ],
+    "threat_labels": [
+      "knife",
+      "scissors"
+    ]
+  },
+  "metadata": {
+    "classes": {
+      "$concat": [
+        {
+          "$ref": "parameters.person_labels"
+        },
+        {
+          "$ref": "parameters.threat_labels"
+        }
+      ]
+    }
+  },
+  "components": {
+    "motion_detector": {
+      "contract": "detector",
+      "class": "app.detectors.motion:MotionDetector",
+      "options": {
+        "execution_mode": "complete",
+        "detection_stride": {
+          "$runtime": "frame_stride"
+        },
+        "working_width": 320,
+        "history_frames": 90,
+        "history_seconds": 1.5,
+        "max_detection_age": 1.0,
+        "feature_count": 24,
+        "min_features": 4,
+        "flow_error": 1.5,
+        "scene_change_threshold": 45
+      },
+      "dependencies": {
+        "detector": "detector"
+      }
+    }
+  },
+  "playback": {
+    "segment_seconds": 2.0,
+    "ready_segments": 2,
+    "prebuffer_segments": 2,
+    "metadata_limit_mb": 256
+  }
+}

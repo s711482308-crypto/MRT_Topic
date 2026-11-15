@@ -1,0 +1,4 @@
+interface:
+  display_name: "MRT 播放細則"
+  short_description: "核對 MRT 分段完整分析後播放、逐幀資料與 canvas 精確對齊"
+  default_prompt: "使用 $mrt-playback 檢查分段完整播放、緩衝與逐幀精確對齊。"

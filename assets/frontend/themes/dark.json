@@ -1,0 +1,32 @@
+{
+  "id": "dark",
+  "colorScheme": "dark",
+  "tokens": {
+    "bg": "#151a23",
+    "surface": "#1d2430",
+    "surface-subtle": "#222b39",
+    "line": "#333f50",
+    "text": "#e4eaf3",
+    "muted": "#9aa8bc",
+    "brand": "#79a5ff",
+    "brand-light": "#293c60",
+    "success": "#75cda5",
+    "success-bg": "#1d3c30",
+    "warning": "#efb960",
+    "warning-bg": "#46351e",
+    "danger": "#f88e8e",
+    "danger-bg": "#48292e",
+    "video": "#0d121b",
+    "video-text": "#bac6d8",
+    "shadow-color": "#00000040",
+    "line-strong": "#56637a",
+    "line-active": "#4b6b9c",
+    "state-idle": "#2c3645",
+    "error-line": "#81515a",
+    "video-muted": "#a2afc2",
+    "video-icon": "#71839d",
+    "marked-line": "#705b38",
+    "marked-bg": "#302b24",
+    "transparent": "#00000000"
+  }
+}
