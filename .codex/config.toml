@@ -1,0 +1,6 @@
+# reusable-skills:mcp:start
+# Outbound documentation lookups only; this does not publish or index this project.
+[mcp_servers.gitmcp]
+url = "https://gitmcp.io/docs"
+
+# reusable-skills:mcp:end

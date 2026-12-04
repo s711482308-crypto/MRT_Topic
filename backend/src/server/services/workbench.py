@@ -2,6 +2,8 @@
 
 from ..components.manager import ComponentManager
 from ..core.errors import ServiceError
+from ..input.camera_probe import probe_camera
+from .pipeline import PipelineService
 from .runs.manager import RunManager
 from .sources.catalog import SourceStore
 
@@ -10,32 +12,43 @@ class WorkbenchService:
     def __init__(self, settings, analyzer_factory=None):
         self.settings = settings
         self.components = ComponentManager(settings)
-        self._initial_action = self.components.create_actions().status()
+        self.pipeline = PipelineService(settings)
+        self._previous_graph_runs = set()
         self.sources = SourceStore(settings.runtime_path / "sources")
         self.runs = RunManager(settings, analyzer_factory, self.components)
 
     def status(self) -> dict:
+        with self.runs.lock:
+            return self._status()
+
+    def _status(self) -> dict:
         current = self.runs.current()
-        action = current.snapshot()["action"] if current else None
-        action = action if action is not None else self._initial_action
-        action_ready = action["state"] in {"warming_up", "ready"}
+        action = current.snapshot()["action"] if current and current.data["id"] not in self._previous_graph_runs else None
         metadata = self.components.status_metadata()
+        configured_capabilities = metadata["capabilities"]
+        action_ready = (action.get("state") in {"warming_up", "ready"} if action is not None
+                        else "action_detection" in configured_capabilities)
         limitations = list(self.settings.pipeline.get("limitations", []))
-        if not action_ready:
+        if "action_detection" in configured_capabilities and action is not None and not action_ready:
             limitations.append("action_preprocessing_unconfigured")
-        options = self.components.component_options("detector")
-        model_path = options.get("model_path")
-        capabilities = dict(self.settings.pipeline.get("capabilities", {}), action_detection=action_ready)
+        capabilities = {name: name in configured_capabilities for name in (
+            "person_detection", "tracking", "holder_association", "reid", "multicamera_tracking")}
+        capabilities["action_detection"] = action_ready
         return dict(
             service="MRT Server", model=dict(
-                name=model_path.name if model_path else metadata["providers"]["detector"].split(":")[-1],
-                available=model_path.is_file() if model_path else True, classes=metadata["labels"]),
+                name=metadata["model_name"], available=metadata["model_available"], classes=metadata["labels"]),
             providers=metadata["providers"], defaults=dict(confidence=self.settings.default_confidence),
             capabilities=capabilities, action=action, limitations=limitations,
+            max_tracking_sources=self.settings.pipeline.get("tracking", {}).get("max_sources", 4),
             max_upload_mb=self.settings.max_upload_mb)
 
     async def upload_source(self, upload):
         return await self.sources.upload(upload, self.settings.max_upload_mb * 1024 * 1024)
+
+    def add_camera(self, name, device):
+        name, device = self.sources.camera_request(name, device)
+        probe_camera(device)
+        return self.sources.add_camera(name, device)
 
     def delete_source(self, source_id):
         # Deletion and run start form one transaction at the application boundary.
@@ -52,6 +65,40 @@ class WorkbenchService:
     def current_run(self):
         run = self.runs.current()
         return run.snapshot() if run else None
+
+    def start_tracking_group(self, source_ids, confidence, frame_stride):
+        with self.runs.lock:
+            self.runs.check_group_selection(source_ids)
+            sources = [self.sources.get(identifier) for identifier in source_ids]
+            targets = [(source, self.sources.target(source)) for source in sources]
+            self.runs.check_group_sources(targets)
+            self.runs.start_group(targets, confidence, frame_stride)
+            return self.runs.batch_snapshot()
+
+    def current_batch(self):
+        return self.runs.batch_snapshot()
+
+    def start_batch(self, source_ids, confidence, frame_stride):
+        with self.runs.lock:
+            self.runs.check_batch_selection(source_ids)
+            sources = [self.sources.get(identifier) for identifier in source_ids]
+            targets = [(source, self.sources.target(source)) for source in sources]
+            self.runs.check_batch_sources(targets)
+            return self.runs.start_batch(targets, confidence, frame_stride)
+
+    def pipeline_configuration(self):
+        return self.pipeline.snapshot()
+
+    def replace_pipeline(self, configuration, revision):
+        # Admission, configuration publication and runtime replacement are one
+        # transaction. Existing completed media retain their original metadata.
+        with self.runs.lock:
+            self.runs.check_configuration_change()
+            settings, components = self.pipeline.replace(configuration, revision)
+            self.runs.replace_configuration(settings, components)
+            self.settings, self.components = settings, components
+            self._previous_graph_runs = set(self.runs.runs)
+            return self.pipeline.snapshot()
 
     def close(self):
         self.runs.close()

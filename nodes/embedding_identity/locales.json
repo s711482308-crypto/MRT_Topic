@@ -1,0 +1,24 @@
+{
+  "zh-TW": {
+    "nodes.embedding_identity.title": "跨鏡頭特徵關聯",
+    "nodes.embedding_identity.category": "追蹤",
+    "nodes.embedding_identity.minimum_similarity": "最低特徵相似度",
+    "nodes.embedding_identity.ambiguity_margin": "歧義分數差距",
+    "nodes.embedding_identity.gallery_ttl_seconds": "身分庫保留秒數",
+    "nodes.embedding_identity.local_ttl_seconds": "單鏡追蹤保留秒數",
+    "nodes.embedding_identity.max_identities": "身分數量上限",
+    "nodes.embedding_identity.max_local_tracks": "單鏡追蹤數量上限",
+    "nodes.embedding_identity.template_weight": "特徵模板更新權重"
+  },
+  "en": {
+    "nodes.embedding_identity.title": "Cross-camera embedding candidates",
+    "nodes.embedding_identity.category": "Tracking",
+    "nodes.embedding_identity.minimum_similarity": "Minimum feature similarity",
+    "nodes.embedding_identity.ambiguity_margin": "Ambiguity margin",
+    "nodes.embedding_identity.gallery_ttl_seconds": "Gallery retention (seconds)",
+    "nodes.embedding_identity.local_ttl_seconds": "Local track retention (seconds)",
+    "nodes.embedding_identity.max_identities": "Identity limit",
+    "nodes.embedding_identity.max_local_tracks": "Local track limit",
+    "nodes.embedding_identity.template_weight": "Template update weight"
+  }
+}

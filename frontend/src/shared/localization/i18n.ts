@@ -4,6 +4,7 @@ import en from "../../../../assets/frontend/i18n/en.json";
 
 export class I18n {
   private messages: Messages = {};
+  private nodeLocales: Record<string, Messages> = {};
   locale: Locale = "zh-TW";
 
   async load(locale: Locale): Promise<void> {
@@ -20,11 +21,21 @@ export class I18n {
   }
 
   t(key: string, values: Record<string, string | number> = {}): string {
-    const message = this.messages[key] ?? key;
+    const message = this.messages[key] ?? this.nodeLocales[this.locale]?.[key] ?? key;
     return message.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ""));
   }
 
-  has(key: string): boolean { return key in this.messages; }
+  has(key: string): boolean { return key in this.messages || key in (this.nodeLocales[this.locale] ?? {}); }
+
+  /** Node packages own their messages; each catalog reload replaces the snapshot. */
+  setNodeCatalog(catalog: readonly { locales?: Record<string, Messages> }[]): void {
+    this.nodeLocales = {};
+    for (const descriptor of catalog) {
+      for (const [locale, messages] of Object.entries(descriptor.locales ?? {})) {
+        Object.assign(this.nodeLocales[locale] ??= {}, messages);
+      }
+    }
+  }
 
   apply(root: HTMLElement): void {
     root.querySelectorAll<HTMLElement>("[data-i18n]").forEach((element) => {

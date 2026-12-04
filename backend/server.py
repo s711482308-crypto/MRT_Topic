@@ -91,8 +91,11 @@ def main():
 
     import uvicorn
 
+    # Windows Proactor can leave pending UDP writes waiting forever on close.
+    # Select the socket loop at process startup, without changing app imports.
     uvicorn.run("app.application:build_app", factory=True,
                 host=args.host, port=args.port, workers=1,
+                loop="asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto",
                 app_dir=str(Path(__file__).resolve().parent / "src"))
 
 

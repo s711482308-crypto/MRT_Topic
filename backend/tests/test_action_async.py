@@ -4,10 +4,16 @@ import json
 import threading
 import time
 import unittest
+import weakref
+from unittest.mock import Mock
 
 import numpy as np
 import test_actions as fixtures
-from app.actions.onnx import ActionAnalyzer
+from pydantic import ValidationError
+
+from nodes.onnx_action.config import ActionConfig
+from nodes.onnx_action.model import OnnxActionModel
+from nodes.onnx_action.recognizer import ActionAnalyzer
 
 
 class BlockingSession(fixtures.FakeSession):
@@ -111,6 +117,7 @@ class AsyncActionTests(unittest.TestCase):
         self.assertTrue(session.entered.wait(timeout=1))
         self.sample(analyzer, 0.2)
         self.sample(analyzer, 0.3)
+        sampled_image = weakref.ref(analyzer.frames[-1][1])
         finished = threading.Event()
 
         def close():
@@ -130,8 +137,77 @@ class AsyncActionTests(unittest.TestCase):
         self.assertFalse(analyzer.status()["inference_pending"])
         self.assertTrue(analyzer.predictions[7]["violence"])
         self.assertIsNone(analyzer.session)
+        self.assertEqual(analyzer.status()["buffered_frames"], 0)
+        self.assertIsNone(sampled_image(), "Closing must release sampled images while retaining final predictions")
         self.sample(analyzer, 0.4)
         self.assertEqual(session.calls, 1)
+
+    def test_close_releases_images_and_session_even_when_worker_shutdown_fails(self):
+        analyzer = self.analyzer(fixtures.FakeSession())
+        analyzer.prepare()
+        self.sample(analyzer, 0)
+        sampled_image = weakref.ref(analyzer.frames[0][1])
+        executor = Mock()
+        executor.shutdown.side_effect = RuntimeError("shutdown failed")
+        analyzer._executor, analyzer._owns_executor = executor, True
+        with self.assertRaisesRegex(RuntimeError, "shutdown failed"):
+            analyzer.close()
+        self.assertIsNone(sampled_image())
+        self.assertIsNone(analyzer.session)
+        self.assertIsNone(analyzer._executor)
+        analyzer.close()
+        executor.shutdown.assert_called_once()
+
+    def test_borrowed_model_outlives_logic_worker_and_is_not_closed_by_policy(self):
+        fixture = self.fixture
+        fixture.config_path.write_text(json.dumps(fixture.config), encoding="utf-8")
+        session = BlockingSession()
+        model = OnnxActionModel(fixture.model, fixture.labels, fixture.config_path, lambda _: session)
+        model.close = Mock(wraps=model.close)
+        self.addCleanup(model.close)
+        analyzer = ActionAnalyzer(model=model, options={"execution_mode": "latest"})
+        self.addCleanup(analyzer.close)
+        self.addCleanup(session.release.set)
+        self.sample(analyzer, 0)
+        self.sample(analyzer, .1)
+        self.assertTrue(session.entered.wait(timeout=1))
+        sampled_image = weakref.ref(analyzer.frames[0][1])
+        finished = threading.Event()
+        worker = threading.Thread(target=lambda: (analyzer.close(), finished.set()))
+        worker.start()
+        try:
+            self.assertFalse(finished.wait(timeout=.05))
+            self.assertIs(model.session, session)
+            model.close.assert_not_called()
+        finally:
+            session.release.set()
+            worker.join(timeout=2)
+        self.assertTrue(finished.is_set())
+        self.assertIsNone(sampled_image())
+        model.close.assert_not_called()
+        self.assertIs(model.session, session, "Only the provider releases its borrowed session")
+        model.close()
+        self.assertIsNone(model.session)
+
+    def test_policy_threshold_schema_rejects_values_the_runtime_cannot_accept(self):
+        for threshold in (0., 1., -0.1, 1.1, float("nan"), True):
+            with self.subTest(threshold=threshold), self.assertRaises(ValidationError):
+                ActionConfig(threshold=threshold)
+
+    def test_policy_overrides_do_not_mutate_a_shared_model_deployment(self):
+        fixture = self.fixture
+        fixture.config_path.write_text(json.dumps(fixture.config), encoding="utf-8")
+        model = OnnxActionModel(fixture.model, fixture.labels, fixture.config_path, lambda _: fixtures.FakeSession())
+        self.addCleanup(model.close)
+        original, _ = model.configuration()
+        first = ActionAnalyzer(model=model, options={"threshold": .2, "execution_mode": "latest"})
+        second = ActionAnalyzer(model=model, options={"threshold": .8, "execution_mode": "complete"})
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        self.assertEqual(first.config["inference"]["threshold"], .2)
+        self.assertEqual(second.config["inference"]["threshold"], .8)
+        self.assertEqual(model.configuration()[0], original)
+        self.assertEqual(first.config["preprocessing"], original["preprocessing"])
 
     def test_background_failure_is_reported_on_the_sampling_thread(self):
         session = BlockingSession(fail=True)

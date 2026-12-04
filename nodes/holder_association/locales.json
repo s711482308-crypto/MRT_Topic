@@ -1,0 +1,14 @@
+{
+  "zh-TW": {
+    "nodes.holder_association.title": "物品／持有人關聯",
+    "nodes.holder_association.category": "關聯",
+    "nodes.holder_association.minimum_overlap": "最低重疊比例",
+    "nodes.holder_association.threat_memory_seconds": "標記保留秒數"
+  },
+  "en": {
+    "nodes.holder_association.title": "Object-holder association",
+    "nodes.holder_association.category": "Association",
+    "nodes.holder_association.minimum_overlap": "Minimum overlap",
+    "nodes.holder_association.threat_memory_seconds": "Mark retention (seconds)"
+  }
+}

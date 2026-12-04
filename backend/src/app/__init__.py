@@ -1,1 +1,1 @@
-"""Concrete MRT application components extending the reusable server library."""
+"""Project startup entry; model and strategy implementations live in nodes/."""

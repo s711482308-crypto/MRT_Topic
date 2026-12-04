@@ -1,4 +1,4 @@
 interface:
-  display_name: "MRT 開發方向"
-  short_description: "掌握 MRT 全域開發與操作方向，按任務選擇架構或專題技能"
-  default_prompt: "使用 $mrt-development 選擇本次工作需要的大方向與專題技能。"
+  display_name: "MRT 開發入口"
+  short_description: "查找 MRT 操作與規格，依修改範圍選讀後端、前端、介面、推論及播放指引"
+  default_prompt: "使用 $mrt-development 查找本次任務的修改指引、契約與驗證方式。"

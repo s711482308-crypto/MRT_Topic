@@ -1,13 +1,13 @@
 import type { Run, AlertLevel } from "./types/api";
 
 
-/** These states reserve the server's single analysis worker. */
+/** Active source jobs reserve analysis admission for their workflow. */
 export function isRunActive(run: Run | null): boolean {
   return !!run && ["starting", "running", "stopping"].includes(run.state);
 }
 
 export function isPlaybackReady(run: Run | null): boolean {
-  return run?.playback_ready === true;
+  return run?.playback_ready === true && run.playback_cancelled !== true;
 }
 
 /** Unknown provider output has no canonical color or severity in the workbench. */

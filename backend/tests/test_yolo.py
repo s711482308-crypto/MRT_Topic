@@ -6,8 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.detectors.yolo import YoloDetector
 from server.types.components import BaseDetector
+
+from nodes.yolo_detection.detector import YoloDetector
+from nodes.yolo_detection.model import YoloModel
 
 
 class _Tensor:
@@ -133,6 +135,27 @@ class YoloTests(unittest.TestCase):
         for labels in ([], [""], [" "], "person", [None]):
             with self.subTest(labels=labels), self.assertRaisesRegex(ValueError, "non-empty sequence"):
                 YoloDetector(self.model_path, labels=labels)
+
+    def test_two_detection_policies_borrow_one_model_without_crossing_options_or_ownership(self):
+        model = _Model([(19, (0, 0, 20, 40), .9), (7, (2, 3, 5, 10), .8)])
+        created = []
+        resource = YoloModel(self.model_path, model_factory=lambda path: created.append(path) or model)
+        first = YoloDetector(confidence=.2, labels=["person"], model=resource)
+        second = YoloDetector(confidence=.8, labels=["knife"], model=resource)
+        try:
+            self.assertEqual([value.label for value in first.detect(None)], ["person"])
+            self.assertEqual([value.label for value in second.detect(None)], ["knife"])
+            self.assertEqual([(row["conf"], row["classes"]) for row in model.calls], [(.2, [19]), (.8, [7])])
+            first.close()
+            self.assertEqual([value.label for value in second.detect(None)], ["knife"])
+            self.assertEqual(created, [str(self.model_path)])
+            second.close()
+            self.assertIs(resource._model, model)
+        finally:
+            resource.close()
+        self.assertIsNone(resource._model)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            second.detect(None)
 
     def test_missing_model_never_invokes_model_loader(self):
         created = []

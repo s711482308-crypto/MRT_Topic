@@ -3,6 +3,7 @@
 import json
 import math
 import os
+from copy import copy, deepcopy
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -31,45 +32,61 @@ class Settings:
         """Read once per Settings instance; edits apply to the next instance."""
         try:
             data = json.loads(self.pipeline_config.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or not isinstance(data.get("input"), dict):
-                raise ValueError("input settings are required")
-            if "queue_capacity" not in data["input"]:
-                raise ValueError("input.queue_capacity is required")
-            playback = data.get("playback", {})
-            if not isinstance(playback, dict):
-                raise ValueError("playback settings must be a mapping")
-            seconds = playback.get("segment_seconds", 2.0)
-            if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
-                    or not math.isfinite(seconds) or seconds <= 0):
-                raise ValueError("playback.segment_seconds must be finite and positive")
-            for name, default in (("ready_segments", 2), ("prebuffer_segments", 2), ("metadata_limit_mb", 256)):
-                value = playback.get(name, default)
-                if type(value) is not int or value < 1:
-                    raise ValueError(f"playback.{name} must be a positive integer")
-            if playback.get("prebuffer_segments", 2) > playback.get("ready_segments", 2):
-                raise ValueError("playback.prebuffer_segments must not exceed ready_segments")
-            defaults = data.get("defaults")
-            if not isinstance(defaults, dict):
-                raise ValueError("defaults settings are required")
-            confidence = defaults.get("confidence")
-            if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
-                    or not math.isfinite(confidence) or not 0.05 <= confidence <= 0.95):
-                raise ValueError("defaults.confidence must be a finite number in 0.05..0.95")
-            if not isinstance(defaults.get("device"), str) or not defaults["device"].strip():
-                raise ValueError("defaults.device must be a non-empty string")
-            return data
+            return self._validate_pipeline(data)
         except (OSError, ValueError, TypeError) as exc:
             raise ValueError(f"Invalid pipeline configuration {self.pipeline_config}: {exc}") from exc
 
-    def resolve_asset_path(self, value: str) -> Path:
-        """Component paths are relative to the project and remain under assets."""
-        if not isinstance(value, str) or not value:
-            raise ValueError("Component asset paths must be non-empty strings")
-        relative = Path(value)
-        resolved = (self.root / relative).resolve()
-        if relative.is_absolute() or not resolved.is_relative_to((self.root / "assets").resolve()):
-            raise ValueError(f"Component asset path must be relative and inside assets: {value}")
-        return resolved
+    @staticmethod
+    def _validate_pipeline(data):
+        if not isinstance(data, dict) or not isinstance(data.get("input"), dict):
+            raise ValueError("input settings are required")
+        capacity = data["input"].get("queue_capacity")
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("input.queue_capacity must be a positive integer")
+        tracking = data.get("tracking", {})
+        if (not isinstance(tracking, dict) or type(tracking.get("max_sources", 4)) is not int
+                or not 2 <= tracking.get("max_sources", 4) <= 4):
+            raise ValueError("tracking.max_sources must be an integer in 2..4")
+        playback = data.get("playback", {})
+        if not isinstance(playback, dict):
+            raise ValueError("playback settings must be a mapping")
+        pacing = playback.get("pacing", "native")
+        if not isinstance(pacing, str) or pacing not in {"native", "adaptive"}:
+            raise ValueError("playback.pacing must be native or adaptive")
+        seconds = playback.get("segment_seconds", 2.0)
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                or not math.isfinite(seconds) or seconds <= 0):
+            raise ValueError("playback.segment_seconds must be finite and positive")
+        for name, default in (("ready_segments", 2), ("prebuffer_segments", 2), ("metadata_limit_mb", 256)):
+            value = playback.get(name, default)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"playback.{name} must be a positive integer")
+        if playback.get("prebuffer_segments", 2) > playback.get("ready_segments", 2):
+            raise ValueError("playback.prebuffer_segments must not exceed ready_segments")
+        defaults = data.get("defaults")
+        if not isinstance(defaults, dict):
+            raise ValueError("defaults settings are required")
+        confidence = defaults.get("confidence")
+        if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+                or not math.isfinite(confidence) or not 0.05 <= confidence <= 0.95):
+            raise ValueError("defaults.confidence must be a finite number in 0.05..0.95")
+        if not isinstance(defaults.get("device"), str) or not defaults["device"].strip():
+            raise ValueError("defaults.device must be a non-empty string")
+        if (not isinstance(data.get("capabilities", {}), dict)
+                or any(type(value) is not bool for value in data.get("capabilities", {}).values())):
+            raise ValueError("capabilities must map names to booleans")
+        if (not isinstance(data.get("limitations", []), list)
+                or any(not isinstance(value, str) for value in data.get("limitations", []))):
+            raise ValueError("limitations must contain strings")
+        return data
+
+    def with_pipeline(self, configuration: dict):
+        """Validate an isolated manifest without changing disk or a running job."""
+        data = self._validate_pipeline(deepcopy(configuration))
+        candidate = copy(self)
+        candidate.__dict__["pipeline"] = data
+        object.__setattr__(candidate, "input_queue_capacity", data["input"]["queue_capacity"])
+        return candidate
 
     @property
     def runtime_path(self) -> Path:

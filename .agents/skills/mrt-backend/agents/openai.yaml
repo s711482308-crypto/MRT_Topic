@@ -1,4 +1,0 @@
-interface:
-  display_name: "MRT 後端方向"
-  short_description: "維持 server 通用庫與 app 策略、依賴注入和資料責任邊界"
-  default_prompt: "使用 $mrt-backend 檢查後端結構與穩定的責任邊界。"

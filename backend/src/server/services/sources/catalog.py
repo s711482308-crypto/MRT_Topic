@@ -68,11 +68,16 @@ class SourceStore:
                 pass
         raise SourceError("invalid_camera", 422)
 
-    def add_camera(self, name: str, device: int | str) -> dict:
-        device = self._camera_device(device)
+    @classmethod
+    def camera_request(cls, name: str, device: int | str) -> tuple[str, int | str]:
+        device = cls._camera_device(device)
         name = name.strip()
         if not name or len(name) > 180:
             raise SourceError("invalid_camera", 422)
+        return name, device
+
+    def add_camera(self, name: str, device: int | str) -> dict:
+        name, device = self.camera_request(name, device)
         source_id = uuid4().hex
         record = dict(id=source_id, name=name, kind="camera", device=device,
                       fps=None, width=None, height=None, total_frames=None,
@@ -96,13 +101,13 @@ class SourceStore:
         # Never use the client-supplied filename as a filesystem path.
         name = (upload.filename or "video").replace("\\", "/").split("/")[-1][:180]
         extension = Path(name).suffix.lower()
-        if extension not in self.EXTENSIONS:
-            raise SourceError("unsupported_video", 415)
         source_id = uuid4().hex
         filename = source_id + extension
         destination = self.directory / filename
         size = 0
         try:
+            if extension not in self.EXTENSIONS:
+                raise SourceError("unsupported_video", 415)
             with destination.open("wb") as output:
                 while chunk := await upload.read(1024 * 1024):
                     size += len(chunk)

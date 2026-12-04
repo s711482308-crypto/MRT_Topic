@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "name": "OSNet x0.25 MSMT17 combineall",
+  "license": "MIT",
+  "model_file": "reid-osnet-x0_25-msmt17.onnx",
+  "sha256": "fe3c76f002b508c6015b04369261be56bccb67397ae9f9989f4d9775082ed994",
+  "input": {
+    "name": "images",
+    "dtype": "float32",
+    "layout": "NCHW",
+    "color": "RGB",
+    "height": 256,
+    "width": 128,
+    "resize": "pil_bilinear",
+    "pixel_scale": "1/255",
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "output": {
+    "name": "embeddings",
+    "dimensions": 512,
+    "normalization": "L2"
+  },
+  "source": {
+    "weights_url": "https://huggingface.co/kaiyangzhou/osnet/resolve/a5c5cc037c24235cda3b21085b93ad77c9616224/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth",
+    "weights_sha256": "cf55163d78fc44c62c82f85ab62d39f10438679b5abe8c698ae08cfa84aa6e18",
+    "architecture_url": "https://raw.githubusercontent.com/KaiyangZhou/deep-person-reid/f8cd150fdf77e8d9e1ed143b7f308c2c609ded50/torchreid/models/osnet.py",
+    "architecture_sha256": "c7c1c29187d6330f859c91da229271531920464c7011aec13842a086b2263cae",
+    "model_card": "https://huggingface.co/kaiyangzhou/osnet",
+    "model_zoo": "https://kaiyangzhou.github.io/deep-person-reid/MODEL_ZOO",
+    "preprocessing": "https://github.com/KaiyangZhou/deep-person-reid/blob/f8cd150fdf77e8d9e1ed143b7f308c2c609ded50/torchreid/utils/feature_extractor.py"
+  },
+  "export": {
+    "opset": 17,
+    "torch": "2.14.1+cpu",
+    "onnx": "1.23.2",
+    "dynamic_batch": true,
+    "classifier_removed": true
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "repository": "s711482308-crypto/project-skills",
+  "expected_login": "s711482308-crypto",
+  "require_private": true,
+  "transport": "https://api.github.com",
+  "read_only": true,
+  "local_source_cache": false
+}

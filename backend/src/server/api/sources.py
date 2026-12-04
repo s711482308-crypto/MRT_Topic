@@ -18,7 +18,7 @@ def source_router(service) -> APIRouter:
 
     @router.post("/cameras", status_code=201)
     def add_camera(payload: AddCamera):
-        return service.sources.add_camera(payload.name, payload.device)
+        return service.add_camera(payload.name, payload.device)
 
     @router.delete("/{source_id}", status_code=204)
     def delete_source(source_id: str):

@@ -1,5 +1,6 @@
-"""The project launcher cannot install or run through a global interpreter."""
+"""The launcher owns interpreter isolation and a safely closing socket loop."""
 
+import asyncio
 import importlib.util
 import json
 import subprocess
@@ -9,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import uvicorn
+
 SERVER = Path(__file__).resolve().parents[1] / "server.py"
 VENV = SERVER.parent / ".venv"
 spec = importlib.util.spec_from_file_location("project_launcher", SERVER)
@@ -17,6 +20,14 @@ spec.loader.exec_module(launcher)
 
 
 class LaunchEnvironmentTests(unittest.TestCase):
+    def launch_options(self, platform):
+        with patch.object(launcher.sys, "argv", [str(SERVER)]), \
+                patch.object(launcher.sys, "platform", platform), \
+                patch.object(launcher, "verify_environment", return_value={}), \
+                patch.object(uvicorn, "run") as run:
+            launcher.main()
+        return run.call_args.kwargs
+
     def run_check(self, executable, isolated=True):
         command = [str(executable)] + (["-I"] if isolated else [])
         return subprocess.run(
@@ -89,6 +100,69 @@ class LaunchEnvironmentTests(unittest.TestCase):
             result = launcher.check_dependencies(development=True)
         self.assertIn("editable:server", result["missing"])
         self.assertIn("editable:app", result["missing"])
+
+    def test_dependency_inspection_applies_only_the_matching_python_aioice_branch(self):
+        from pip._vendor.packaging import markers
+
+        installed_version = launcher.importlib.metadata.version
+        environment = markers.default_environment()
+        for python_version, aioice_version, missing in (
+                ("3.10", "0.10.2", False), ("3.10", "0.11.0", True),
+                ("3.11", "0.10.2", True), ("3.11", "0.11.0", False),
+                ("3.12", "0.12.0", False)):
+            with self.subTest(python=python_version, aioice=aioice_version):
+                selected = dict(environment, python_version=python_version,
+                                python_full_version=f"{python_version}.0")
+
+                def version(name):
+                    return aioice_version if name == "aioice" else installed_version(name)
+
+                with patch.object(markers, "default_environment", return_value=selected), \
+                        patch.object(launcher.importlib.metadata, "version", side_effect=version) as inspect:
+                    result = launcher.check_dependencies()
+                self.assertEqual(any(item.startswith("aioice") for item in result["missing"]), missing)
+                self.assertEqual(sum(call.args == ("aioice",) for call in inspect.call_args_list), 1)
+
+    def test_launcher_selects_socket_loop_only_on_windows(self):
+        for platform, expected in (("win32", "asyncio:SelectorEventLoop"), ("linux", "auto")):
+            with self.subTest(platform=platform):
+                self.assertEqual(self.launch_options(platform)["loop"], expected)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows UDP shutdown regression")
+    def test_windows_media_loop_closes_a_pending_udp_write(self):
+        factory = uvicorn.Config("app.application:build_app", factory=True,
+                                 loop=self.launch_options("win32")["loop"]).get_loop_factory()
+        loop = factory()
+
+        async def close_udp():
+            class Protocol(asyncio.DatagramProtocol):
+                def __init__(self):
+                    self.closed = asyncio.Event()
+
+                def connection_lost(self, error):
+                    self.closed.set()
+
+            receiver, _ = await loop.create_datagram_endpoint(
+                asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0))
+            sender = None
+            try:
+                sender, protocol = await loop.create_datagram_endpoint(
+                    Protocol, remote_addr=receiver.get_extra_info("sockname"))
+                # Closing immediately after sendto used to strand aioice's
+                # connection_lost waiter while its UDP write was still pending.
+                sender.sendto(b"queued media datagram")
+                sender.close()
+                await asyncio.wait_for(protocol.closed.wait(), timeout=1)
+            finally:
+                if sender is not None:
+                    sender.abort()
+                receiver.abort()
+                await asyncio.sleep(0)
+
+        try:
+            loop.run_until_complete(close_udp())
+        finally:
+            loop.close()
 
 
 if __name__ == "__main__":

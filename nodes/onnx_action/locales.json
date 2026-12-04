@@ -1,0 +1,32 @@
+{
+  "zh-TW": {
+    "nodes.onnx_action.title": "ONNX 動作辨識",
+    "nodes.onnx_action.category": "動作辨識",
+    "nodes.onnx_action.model": "動作模型與部署",
+    "nodes.onnx_action.model_path": "模型檔案",
+    "nodes.onnx_action.label_path": "標籤檔案",
+    "nodes.onnx_action.config_path": "部署設定",
+    "nodes.action_model.title": "動作模型",
+    "nodes.action_model.category": "模型",
+    "nodes.onnx_action.execution_mode": "執行模式（空白沿用相容預設）",
+    "nodes.onnx_action.prediction_interval_seconds": "預測間隔秒數",
+    "nodes.onnx_action.result_ttl_seconds": "動作結果有效秒數",
+    "nodes.onnx_action.threshold": "動作信心門檻",
+    "nodes.onnx_action.violence_label_ids": "暴力標籤 ID"
+  },
+  "en": {
+    "nodes.onnx_action.title": "ONNX action recognition",
+    "nodes.onnx_action.category": "Action recognition",
+    "nodes.onnx_action.model": "Action model and deployment",
+    "nodes.onnx_action.model_path": "Model file",
+    "nodes.onnx_action.label_path": "Label file",
+    "nodes.onnx_action.config_path": "Deployment configuration",
+    "nodes.action_model.title": "Action model",
+    "nodes.action_model.category": "Model",
+    "nodes.onnx_action.execution_mode": "Execution mode (empty uses compatibility default)",
+    "nodes.onnx_action.prediction_interval_seconds": "Prediction interval (seconds)",
+    "nodes.onnx_action.result_ttl_seconds": "Action result lifetime (seconds)",
+    "nodes.onnx_action.threshold": "Action confidence threshold",
+    "nodes.onnx_action.violence_label_ids": "Violence label IDs"
+  }
+}

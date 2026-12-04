@@ -1,1 +1,0 @@
-"""Application action-recognition adapters."""

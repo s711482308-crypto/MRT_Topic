@@ -1,0 +1,12 @@
+{
+  "zh-TW": {
+    "nodes.threat_events.title": "警示策略與事件",
+    "nodes.threat_events.category": "警示策略",
+    "nodes.threat_events.levels": "警示等級對應"
+  },
+  "en": {
+    "nodes.threat_events.title": "Alert and event policy",
+    "nodes.threat_events.category": "Alert policy",
+    "nodes.threat_events.levels": "Alert level mapping"
+  }
+}

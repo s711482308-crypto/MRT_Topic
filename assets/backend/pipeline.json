@@ -2,142 +2,226 @@
   "input": {
     "queue_capacity": 8
   },
-  "capabilities": {
-    "person_detection": true,
-    "tracking": true,
-    "holder_association": true,
-    "reid": false
-  },
-  "limitations": [
-    "coco_objects_only",
-    "run_local_tracking"
-  ],
-  "detector": {
-    "class": "app.detectors.yolo:YoloDetector",
-    "options": {
-      "model_path": "assets/model/yolo26n.pt",
-      "confidence": {
-        "$runtime": "confidence"
-      },
-      "image_size": 640,
-      "device": {
-        "$runtime": "device"
-      },
-      "labels": {
-        "$concat": [
-          {
-            "$ref": "parameters.person_labels"
-          },
-          {
-            "$ref": "parameters.threat_labels"
-          }
-        ]
-      },
-      "torch_threads": 4
-    }
-  },
-  "tracker": {
-    "class": "app.tracking.iou:IoUTracker",
-    "options": {
-      "minimum_iou": 0.25,
-      "max_absence_seconds": 2.0
-    }
-  },
-  "association": {
-    "class": "app.association.overlap:OverlapAssociator",
-    "options": {
-      "minimum_overlap": 0.15
-    }
-  },
-  "alerts": {
-    "class": "app.alerts.signals:SignalAlertPolicy",
-    "options": {
-      "levels": {
-        "none": "normal",
-        "single": "alert",
-        "combined": "extreme"
-      }
-    }
-  },
-  "action": {
-    "class": "app.actions.onnx:ActionAnalyzer",
-    "options": {
-      "model_path": "assets/model/stdet.onnx",
-      "label_path": "assets/model/ava_action_list.pbtxt",
-      "config_path": "assets/model/stdet.config.json"
-    }
-  },
-  "pipeline": {
-    "class": "app.pipelines.threat:FrameAnalyzer",
-    "options": {
-      "person_labels": {
-        "$ref": "parameters.person_labels"
-      },
-      "threat_labels": {
-        "$ref": "parameters.threat_labels"
-      },
-      "threat_memory_seconds": 3.0
-    },
-    "dependencies": {
-      "detector": "motion_detector",
-      "tracker": "tracker",
-      "associator": "association",
-      "action_recognizer": "action",
-      "alert_policy": "alerts"
-    }
-  },
   "defaults": {
     "confidence": 0.35,
     "device": "cpu"
   },
-  "parameters": {
-    "person_labels": [
-      "person"
-    ],
-    "threat_labels": [
+  "playback": {
+    "segment_seconds": 0.5,
+    "ready_segments": 2,
+    "prebuffer_segments": 2,
+    "metadata_limit_mb": 256,
+    "pacing": "adaptive"
+  },
+  "tracking": {
+    "max_sources": 4
+  },
+  "metadata": {
+    "classes": [
+      "person",
       "knife",
       "scissors"
     ]
   },
-  "metadata": {
-    "classes": {
-      "$concat": [
-        {
-          "$ref": "parameters.person_labels"
+  "limitations": [
+    "coco_objects_only",
+    "reid_accuracy_unverified"
+  ],
+  "node_paths": [
+    "nodes"
+  ],
+  "workflow": {
+    "nodes": [
+      {
+        "id": "detect__model",
+        "kind": "yolo_model",
+        "config": {
+          "path": "yolo26n.pt",
+          "image_size": 640,
+          "device": null,
+          "torch_threads": 4
         },
-        {
-          "$ref": "parameters.threat_labels"
-        }
-      ]
-    }
-  },
-  "components": {
-    "motion_detector": {
-      "contract": "detector",
-      "class": "app.detectors.motion:MotionDetector",
-      "options": {
-        "execution_mode": "complete",
-        "detection_stride": {
-          "$runtime": "frame_stride"
-        },
-        "working_width": 320,
-        "history_frames": 90,
-        "history_seconds": 1.5,
-        "max_detection_age": 1.0,
-        "feature_count": 24,
-        "min_features": 4,
-        "flow_error": 1.5,
-        "scene_change_threshold": 45
+        "connections": {}
       },
-      "dependencies": {
-        "detector": "detector"
+      {
+        "id": "detect",
+        "kind": "yolo_detection",
+        "config": {
+          "confidence": null,
+          "labels": [
+            "person",
+            "knife",
+            "scissors"
+          ],
+          "motion": {
+            "enabled": true,
+            "execution_mode": "complete",
+            "detection_stride": null,
+            "working_width": 320,
+            "history_frames": 90,
+            "history_seconds": 1.5,
+            "max_detection_age": 1.0,
+            "feature_count": 24,
+            "min_features": 4,
+            "flow_error": 1.5,
+            "scene_change_threshold": 45.0
+          }
+        },
+        "connections": {
+          "frame": {
+            "node_id": null,
+            "port": "frame"
+          },
+          "model": {
+            "node_id": "detect__model",
+            "port": "model"
+          }
+        }
+      },
+      {
+        "id": "track",
+        "kind": "iou_tracking",
+        "config": {
+          "minimum_iou": 0.25,
+          "max_absence_seconds": 2.0,
+          "person_labels": [
+            "person"
+          ],
+          "object_labels": [
+            "knife",
+            "scissors"
+          ]
+        },
+        "connections": {
+          "detections": {
+            "node_id": "detect",
+            "port": "detections"
+          }
+        }
+      },
+      {
+        "id": "associate",
+        "kind": "holder_association",
+        "config": {
+          "minimum_overlap": 0.15,
+          "threat_memory_seconds": 3.0
+        },
+        "connections": {
+          "tracks": {
+            "node_id": "track",
+            "port": "tracks"
+          }
+        }
+      },
+      {
+        "id": "actions__model",
+        "kind": "action_model",
+        "config": {
+          "path": "stdet.onnx",
+          "label_path": "ava_action_list.pbtxt",
+          "config_path": "stdet.config.json"
+        },
+        "connections": {}
+      },
+      {
+        "id": "actions",
+        "kind": "onnx_action",
+        "config": {
+          "execution_mode": "complete",
+          "prediction_interval_seconds": 0.5,
+          "result_ttl_seconds": 2.0,
+          "threshold": 0.5,
+          "violence_label_ids": [
+            1
+          ]
+        },
+        "connections": {
+          "analysis": {
+            "node_id": "associate",
+            "port": "analysis"
+          },
+          "model": {
+            "node_id": "actions__model",
+            "port": "model"
+          }
+        }
+      },
+      {
+        "id": "policy",
+        "kind": "threat_events",
+        "config": {
+          "levels": {
+            "none": "normal",
+            "single": "alert",
+            "combined": "extreme"
+          }
+        },
+        "connections": {
+          "analysis": {
+            "node_id": "actions",
+            "port": "analysis"
+          }
+        }
+      },
+      {
+        "id": "reid__model",
+        "kind": "reid_model",
+        "config": {
+          "path": "reid-osnet-x0_25-msmt17.onnx",
+          "config_path": "reid-osnet-x0_25-msmt17.json",
+          "intra_op_threads": 2
+        },
+        "connections": {}
+      },
+      {
+        "id": "reid",
+        "kind": "onnx_reid",
+        "config": {
+          "batch_size": 16,
+          "minimum_crop_pixels": 64,
+          "minimum_crop_width": 4,
+          "minimum_crop_height": 8
+        },
+        "connections": {
+          "tracks": {
+            "node_id": "track",
+            "port": "tracks"
+          },
+          "model": {
+            "node_id": "reid__model",
+            "port": "model"
+          }
+        }
+      },
+      {
+        "id": "identity",
+        "kind": "embedding_identity",
+        "config": {
+          "minimum_similarity": 0.88,
+          "ambiguity_margin": 0.05,
+          "gallery_ttl_seconds": 30.0,
+          "local_ttl_seconds": 2.0,
+          "max_identities": 256,
+          "max_local_tracks": 1024,
+          "template_weight": 0.2
+        },
+        "connections": {
+          "analysis": {
+            "node_id": "policy",
+            "port": "analysis"
+          },
+          "features": {
+            "node_id": "reid",
+            "port": "features"
+          }
+        }
+      }
+    ],
+    "outputs": {
+      "analysis": {
+        "node_id": "identity",
+        "port": "analysis"
       }
     }
-  },
-  "playback": {
-    "segment_seconds": 2.0,
-    "ready_segments": 2,
-    "prebuffer_segments": 2,
-    "metadata_limit_mb": 256
   }
 }

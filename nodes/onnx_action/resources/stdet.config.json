@@ -1,0 +1,63 @@
+{
+  "enabled": true,
+  "verified": true,
+  "model_contract": {
+    "input_name": "input_tensor",
+    "roi_input_name": "rois",
+    "output_name": "cls_score",
+    "clip_frames": 16,
+    "output_classes": 3,
+    "roi_coordinate_space": "resized_pixels",
+    "output_kind": "logits",
+    "spatial_patch_size": 16,
+    "spatial_tokens": 196
+  },
+  "preprocessing": {
+    "color_order": "RGB",
+    "input_scale": 1.0,
+    "mean": [
+      123.675,
+      116.28,
+      103.53
+    ],
+    "std": [
+      58.395,
+      57.12,
+      57.375
+    ],
+    "resize_mode": "stretch",
+    "resize_size": [
+      224,
+      224
+    ],
+    "center_crop_size": null,
+    "sample_interval_seconds": 0.13333333333333333,
+    "roi_frame_index": 8
+  },
+  "inference": {
+    "activation": "sigmoid"
+  },
+  "execution": {
+    "intra_op_num_threads": 4,
+    "inter_op_num_threads": 1,
+    "allow_spinning": false
+  },
+  "references": [
+    "https://github.com/open-mmlab/mmaction2/blob/main/tools/deployment/export_onnx_stdet.py",
+    "https://github.com/open-mmlab/mmaction2/blob/main/demo/demo_spatiotemporal_det_onnx.py",
+    "https://github.com/open-mmlab/mmaction2/blob/main/mmaction/models/roi_heads/bbox_heads/bbox_head.py"
+  ],
+  "source": {
+    "training_config": "training-config.txt",
+    "export": {
+      "script": "mmaction2/tools/deployment/stdet.py",
+      "checkpoint": "best_mAP_overall_epoch_98.pth",
+      "num_frames": 16,
+      "shape": [
+        224,
+        224
+      ]
+    },
+    "runtime": "onnxruntime (no MMAction import or installation)"
+  }
+}

@@ -1,6 +1,5 @@
 import { canonicalAlertLevel } from "../../../shared/status";
-import type { FrameMetadata } from "../../../shared/types/media";
-import type { OverlayStyle, OverlayTranslate } from "../../../shared/types/overlay";
+import type { FrameMetadata, OverlayStyle, OverlayTranslate } from "../domain/types";
 
 export class AnalysisOverlay {
   private lastFrame: FrameMetadata | null = null;
@@ -61,6 +60,7 @@ export class AnalysisOverlay {
     };
     for (const person of frame.persons) {
       const first = [this.t("personId", { id: person.id }), `${Math.round(person.confidence * 100)}%`];
+      if (person.global_id != null) first.unshift(this.t("groupPersonId", { id: person.global_id }));
       if (person.holder) first.push(this.t("holder"));
       else if (person.marked) first.push(this.t("marked"));
       const lines = [first.join(" · ")];

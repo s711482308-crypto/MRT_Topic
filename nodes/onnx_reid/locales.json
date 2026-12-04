@@ -1,0 +1,30 @@
+{
+  "zh-TW": {
+    "nodes.onnx_reid.title": "OSNet Re-ID 特徵",
+    "nodes.onnx_reid.category": "追蹤",
+    "nodes.onnx_reid.model": "特徵模型與部署",
+    "nodes.onnx_reid.model_path": "模型檔案",
+    "nodes.onnx_reid.config_path": "部署設定",
+    "nodes.onnx_reid.batch_size": "批次大小",
+    "nodes.onnx_reid.intra_op_threads": "推論執行緒數",
+    "nodes.onnx_reid.minimum_crop_pixels": "裁切最低像素數",
+    "nodes.onnx_reid.minimum_crop_width": "裁切最低寬度",
+    "nodes.onnx_reid.minimum_crop_height": "裁切最低高度",
+    "nodes.reid_model.title": "Re-ID 模型",
+    "nodes.reid_model.category": "模型"
+  },
+  "en": {
+    "nodes.onnx_reid.title": "OSNet person Re-ID features",
+    "nodes.onnx_reid.category": "Tracking",
+    "nodes.onnx_reid.model": "Feature model and deployment",
+    "nodes.onnx_reid.model_path": "Model file",
+    "nodes.onnx_reid.config_path": "Deployment configuration",
+    "nodes.onnx_reid.batch_size": "Batch size",
+    "nodes.onnx_reid.intra_op_threads": "Inference threads",
+    "nodes.onnx_reid.minimum_crop_pixels": "Minimum crop pixels",
+    "nodes.onnx_reid.minimum_crop_width": "Minimum crop width",
+    "nodes.onnx_reid.minimum_crop_height": "Minimum crop height",
+    "nodes.reid_model.title": "Re-ID model",
+    "nodes.reid_model.category": "Model"
+  }
+}

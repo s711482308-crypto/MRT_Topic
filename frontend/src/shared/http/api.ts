@@ -1,10 +1,17 @@
 import type { ApiOptions } from "../types/http";
 
 export class ApiError extends Error {
-  constructor(public readonly code: string, public readonly status = 0) {
+  constructor(public readonly code: string, public readonly status = 0, public readonly detail?: string) {
     super(code);
     this.name = "ApiError";
   }
+}
+
+function errorDetail(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const root = payload as Record<string, unknown>;
+  const value = root.error ?? root.detail ?? root;
+  return value && typeof value === "object" && "detail" in value && typeof value.detail === "string" ? value.detail : undefined;
 }
 
 function errorCode(payload: unknown): string {
@@ -14,6 +21,11 @@ function errorCode(payload: unknown): string {
   if (detail && typeof detail === "object" && "code" in detail) return String(detail.code);
   if (typeof root.code === "string") return root.code;
   return "request";
+}
+
+function responseError(payload: unknown, status: number): ApiError {
+  const code = errorCode(payload);
+  return new ApiError(status === 422 && code === "request" ? "invalid_settings" : code, status, errorDetail(payload));
 }
 
 export async function api<T>(url: string, options: ApiOptions = {}): Promise<T> {
@@ -36,31 +48,41 @@ export async function api<T>(url: string, options: ApiOptions = {}): Promise<T> 
     }
   }
   if (!response.ok) {
-    const code = errorCode(payload);
-    throw new ApiError(response.status === 422 && code === "request" ? "invalid_settings" : code, response.status);
+    throw responseError(payload, response.status);
   }
   return payload as T;
 }
 
-/** XHR provides upload progress; server validation may continue after bytes finish. */
-export function uploadVideo<T>(file: File, progress: (percent: number) => void): Promise<T> {
+/** Shared multipart transport; features own endpoints and response contracts. */
+export function uploadMultipart<T>(url: string, file: File, progress: (percent: number) => void, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new DOMException("Aborted", "AbortError")); return; }
     const request = new XMLHttpRequest();
-    request.open("POST", "/api/sources");
+    let settled = false;
+    const finish = (error?: unknown, payload?: T): void => {
+      if (settled) return;
+      settled = true; signal?.removeEventListener("abort", abort);
+      if (error) reject(error); else resolve(payload!);
+    };
+    const abort = (): void => { request.abort(); finish(new DOMException("Aborted", "AbortError")); };
+    request.open("POST", url);
     request.timeout = 30 * 60 * 1000;
     request.upload.onprogress = (event) => {
-      if (event.lengthComputable) progress(Math.round(event.loaded / event.total * 100));
+      if (!settled && !signal?.aborted && event.lengthComputable) progress(Math.round(event.loaded / Math.max(1, event.total) * 100));
     };
-    request.onerror = () => reject(new ApiError("connection"));
-    request.ontimeout = () => reject(new ApiError("upload"));
+    request.onerror = () => finish(new ApiError("connection"));
+    request.ontimeout = () => finish(new ApiError("upload"));
+    request.onabort = () => finish(new DOMException("Aborted", "AbortError"));
     request.onload = () => {
-      let payload: unknown = null;
-      try { payload = JSON.parse(request.responseText); } catch { /* Handled as a request error. */ }
-      if (request.status >= 200 && request.status < 300) resolve(payload as T);
-      else reject(new ApiError(errorCode(payload), request.status));
+      if (signal?.aborted) { finish(new DOMException("Aborted", "AbortError")); return; }
+      let payload: unknown;
+      try { payload = JSON.parse(request.responseText); } catch { finish(new ApiError("request", request.status)); return; }
+      if (request.status >= 200 && request.status < 300) finish(undefined, payload as T);
+      else finish(responseError(payload, request.status));
     };
+    signal?.addEventListener("abort", abort, { once: true });
     const data = new FormData();
     data.append("file", file);
-    request.send(data);
+    try { request.send(data); } catch { finish(new ApiError("upload")); }
   });
 }

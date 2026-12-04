@@ -26,10 +26,12 @@ export interface ServiceStatus {
     tracking: boolean;
     holder_association: boolean;
     reid: boolean;
+    multicamera_tracking?: boolean;
     action_detection: boolean;
   };
   limitations: string[];
   max_upload_mb: number;
+  max_tracking_sources: number;
   providers?: Record<string, string>;
   defaults?: { confidence: number };
   action?: ActionStatus | null;
@@ -43,6 +45,10 @@ export interface ActionStatus {
 
 export interface Person {
   id: number;
+  global_id?: number | null;
+  identity_scope?: "group";
+  identity_status?: "new" | "candidate" | "unavailable";
+  identity_similarity?: number | null;
   bbox: number[];
   confidence: number;
   holder: boolean;
@@ -57,12 +63,14 @@ export interface DetectedObject {
   bbox: number[];
   confidence: number;
   holder_id: number | null;
+  holder_global_id?: number | null;
 }
 
 export interface AnalysisEvent {
   id: string | number;
   video_seconds: number;
   track_id: number | null;
+  global_id?: number | null;
   kind: "weapon_detected" | "holder_marked" | "violence_detected";
   label: string;
   level: string;
@@ -71,8 +79,12 @@ export interface AnalysisEvent {
 export interface Run {
   id: string;
   source_id: string;
+  tracking_group_id?: string | null;
   state: RunState;
   playback_ready?: boolean;
+  playback_cancelled?: boolean;
+  playback_pacing?: "native" | "adaptive";
+  playback_rate?: number;
   created_at: string;
   processed_frames: number;
   total_frames: number | null;
@@ -96,3 +108,30 @@ export interface Run {
   action?: ActionStatus | null;
   error: { code: string; detail?: string } | null;
 }
+
+export interface AnalysisBatch {
+  id: string;
+  runs: Run[];
+}
+
+export interface WorkbenchSnapshot {
+  type: "snapshot";
+  request_id?: string;
+  status: ServiceStatus;
+  sources: Source[];
+  batch: AnalysisBatch | null;
+  run: Run | null;
+  pipeline_revision: string | null;
+}
+
+export interface WorkbenchUpdate {
+  type: "update";
+  status?: ServiceStatus;
+  sources?: Source[];
+  batch?: AnalysisBatch | null;
+  run?: Run | null;
+  runs?: Run[];
+  pipeline_revision?: string | null;
+}
+
+export type WorkbenchMessage = WorkbenchSnapshot | WorkbenchUpdate;

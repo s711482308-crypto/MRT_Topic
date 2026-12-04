@@ -1,22 +1,30 @@
-import { api, ApiError, uploadVideo } from "../../../shared/http/api";
+import { api, ApiError, uploadMultipart } from "../../../shared/http/api";
 import type { CameraSourceRequest, Source } from "../../../shared/types/api";
-import type { SourceCallbacks, SourceController } from "../../../shared/types/sources";
+import type { SourceCallbacks, SourceController } from "../domain/types";
 
 export function createSourceController(callbacks: SourceCallbacks): SourceController {
   let sources: Source[] = [];
   let selectedId = "";
+  let checkedSourceIds: string[] = [];
   let uploading = false;
   let deleting = false;
   let uploadProgress = 0;
   let addingCamera = false;
-  let refreshRevision = 0;
+  let cameraError = "";
+  function applySources(next: readonly Source[]): void {
+    sources = [...next];
+    const available = new Set(sources.map((source) => source.id));
+    checkedSourceIds = checkedSourceIds.filter((id) => available.has(id));
+    if (!available.has(selectedId)) selectedId = sources[0]?.id ?? "";
+  }
 
-  async function refresh(signal?: AbortSignal): Promise<void> {
-    const revision = ++refreshRevision;
-    const refreshed = await api<Source[]>("/api/sources", { signal });
-    if (signal?.aborted || revision !== refreshRevision) return;
-    sources = refreshed;
-    if (!sources.some((source) => source.id === selectedId)) selectedId = sources[0]?.id ?? "";
+  function remember(source: Source): void {
+    applySources([...sources.filter((entry) => entry.id !== source.id), source]);
+    selectedId = source.id;
+  }
+
+  function reconcileUnknownOutcome(error: unknown): void {
+    if (!(error instanceof ApiError) || ["connection", "request", "upload"].includes(error.code)) callbacks.resync();
   }
 
   async function removeSource(id: string): Promise<void> {
@@ -26,9 +34,9 @@ export function createSourceController(callbacks: SourceCallbacks): SourceContro
     callbacks.changed();
     try {
       await api(`/api/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
-      await refresh();
+      applySources(sources.filter((source) => source.id !== id));
       callbacks.removed(id);
-    } catch (error) { callbacks.error(error); }
+    } catch (error) { callbacks.error(error); reconcileUnknownOutcome(error); }
     finally { deleting = false; callbacks.changed(); }
   }
 
@@ -40,42 +48,51 @@ export function createSourceController(callbacks: SourceCallbacks): SourceContro
     callbacks.clearError();
     callbacks.changed();
     try {
-      const source = await uploadVideo<Source>(file, (percent) => { uploadProgress = percent; callbacks.changed(); });
-      await refresh();
-      selectedId = source.id;
-      callbacks.succeeded();
-    } catch (error) { callbacks.error(error); }
+      const source = await uploadMultipart<Source>("/api/sources", file, (percent) => { uploadProgress = percent; callbacks.changed(); });
+      remember(source);
+      callbacks.resync();
+    } catch (error) { callbacks.error(error); reconcileUnknownOutcome(error); }
     finally { uploading = false; callbacks.changed(); }
   }
 
   async function addCamera(request: CameraSourceRequest): Promise<boolean> {
     if (addingCamera) return false;
     addingCamera = true;
+    cameraError = "";
     callbacks.clearError();
     callbacks.changed();
     try {
       const source = await api<Source>("/api/sources/cameras", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
       });
-      await refresh();
-      selectedId = source.id;
-      callbacks.succeeded();
+      remember(source);
+      callbacks.resync();
       return true;
-    } catch (error) { callbacks.error(error); return false; }
+    } catch (error) { cameraError = error instanceof ApiError ? error.code : "request"; reconcileUnknownOutcome(error); return false; }
     finally { addingCamera = false; callbacks.changed(); }
   }
 
   return {
-    refresh,
+    applySources,
     removeSource,
     importFile,
     addCamera,
+    clearCameraError(): void { if (cameraError) { cameraError = ""; callbacks.changed(); } },
+    toggleCheckedSource(id: string): void {
+      if (!sources.some((source) => source.id === id)) return;
+      checkedSourceIds = checkedSourceIds.includes(id) ? checkedSourceIds.filter((entry) => entry !== id) : [...checkedSourceIds, id];
+      callbacks.changed();
+    },
+    setCheckedSources(ids: readonly string[]): void {
+      const available = new Set(sources.map((source) => source.id));
+      checkedSourceIds = [...new Set(ids)].filter((id) => available.has(id));
+    },
     select(id: string, notify = true): void {
       if (!sources.some((source) => source.id === id)) return;
       selectedId = id;
       if (notify) { callbacks.clearError(); callbacks.changed(); }
     },
-    get state() { return { sources, selectedId, uploading, deleting, uploadProgress, addingCamera }; },
+    get state() { return { sources, selectedId, uploading, deleting, uploadProgress, addingCamera, cameraError, checkedSourceIds }; },
     get selected() { return sources.find((source) => source.id === selectedId) ?? null; },
     get selectedId() { return selectedId; },
     get busy() { return deleting || addingCamera; },

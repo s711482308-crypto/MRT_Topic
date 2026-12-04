@@ -2,17 +2,22 @@
 
 import unittest
 
-from app.alerts.signals import SignalAlertPolicy
-from app.association.overlap import OverlapAssociator, overlap
-from app.pipelines.threat import FrameAnalyzer
-from app.tracking.iou import IoUTracker, box_iou
+from node_fixtures import NodeAnalyzer
+from server.nodes import DetectionBatch, FrameInput
 from server.types.components import (
     BaseActionRecognizer,
     BaseAlertPolicy,
     BaseAssociator,
     BaseDetector,
+    BaseTracker,
 )
 from server.types.contracts import Detection
+
+from nodes.holder_association.overlap import OverlapAssociator, overlap
+from nodes.iou_tracking.config import TrackingConfig
+from nodes.iou_tracking.iou import IoUTracker, box_iou
+from nodes.iou_tracking.node import IoUTrackingNode
+from nodes.threat_events.signals import SignalAlertPolicy
 
 TEST_LEVELS = {"none": "normal", "single": "alert", "combined": "extreme"}
 
@@ -33,9 +38,6 @@ class _NoAssociation(BaseAssociator):
 class _UnknownActions(BaseActionRecognizer):
     def status(self):
         return {"state": "unconfigured"}
-
-    def needs_frame(self, timestamp):
-        return False
 
     def process(self, frame, persons, timestamp):
         return [dict(person, violence=None, action_label=None) for person in persons], self.status()
@@ -66,7 +68,7 @@ class _QuietPolicy(BaseAlertPolicy):
 
 
 def make_analyzer(detector, *, threat_memory_seconds=3, actions=None, policy=None):
-    return FrameAnalyzer(detector=detector, tracker=IoUTracker(),
+    return NodeAnalyzer(detector=detector, tracker=IoUTracker(),
                          associator=OverlapAssociator(),
                          alert_policy=policy or SignalAlertPolicy(TEST_LEVELS),
                          action_recognizer=actions or _UnknownActions(),
@@ -75,6 +77,19 @@ def make_analyzer(detector, *, threat_memory_seconds=3, actions=None, policy=Non
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_tracking_strategy_requires_only_local_id_assignment(self):
+        class CustomTracker(BaseTracker):
+            def update(self, boxes, timestamp):
+                return list(range(10, 10 + len(boxes)))
+
+        node = IoUTrackingNode(TrackingConfig(), None)
+        node.tracker = CustomTracker()
+        frame = FrameInput(None, 1.0, "source")
+        output = node.execute({"detections": DetectionBatch(frame, [Detection("person", (0, 0, 20, 40), .9)])})["tracks"]
+        self.assertIs(output.frame, frame)
+        self.assertEqual(output.persons[0]["id"], 10)
+        self.assertFalse(output.persons[0]["marked"])
+
     def test_small_object_coverage_is_distinct_from_iou(self):
         person = (0, 0, 100, 200)
         knife = (50, 100, 60, 120)
@@ -133,7 +148,7 @@ class AnalysisTests(unittest.TestCase):
         expired = analyzer.analyze(None, 3)
         self.assertFalse(expired.persons[0]["marked"])
         self.assertFalse(expired.weapon_detected)
-        self.assertEqual(expired.alert_level, "normal")
+        self.assertEqual(expired.alert_level, "unknown")
 
     def test_unassociated_object_still_returns_candidate_alert(self):
         detector = _Detector([[Detection("knife", (10, 10, 20, 20), 0.8)]])
@@ -151,7 +166,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result.persons, [])
         self.assertEqual(result.objects, [])
         self.assertFalse(result.weapon_detected)
-        self.assertEqual(result.alert_level, "normal")
+        self.assertEqual(result.alert_level, "unknown")
 
     def test_invalid_timestamp_is_rejected_before_model_load(self):
         analyzer = make_analyzer(_Detector([]))
@@ -162,7 +177,7 @@ class AnalysisTests(unittest.TestCase):
     def test_labels_association_and_alert_names_come_from_injected_components(self):
         detector = _Detector([[Detection("traveler", (0, 0, 100, 200), 0.9),
                                Detection("blade", (50, 100, 60, 120), 0.8)]])
-        analyzer = FrameAnalyzer(
+        analyzer = NodeAnalyzer(
             detector=detector, tracker=IoUTracker(), associator=_NoAssociation(),
             alert_policy=SignalAlertPolicy({"none": "clear", "single": "review", "combined": "urgent"}),
             action_recognizer=_UnknownActions(),

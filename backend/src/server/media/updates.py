@@ -29,6 +29,8 @@ async def send_updates(websocket: WebSocket, runs, run_id: str):
             snapshot = run.snapshot()
             signature = (snapshot.get("processed_frames"), snapshot["state"],
                          snapshot.get("playback_ready"), snapshot.get("total_frames"),
+                         snapshot.get("playback_cancelled"),
+                         snapshot.get("playback_pacing"), snapshot.get("playback_rate"),
                          tuple(sorted(snapshot.get("input", {}).items())))
             now = asyncio.get_running_loop().time()
             state_changed = previous is None or signature[1] != previous[1]

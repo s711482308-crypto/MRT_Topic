@@ -1,0 +1,18 @@
+{
+  "zh-TW": {
+    "nodes.iou_tracking.title": "IoU 人物追蹤",
+    "nodes.iou_tracking.category": "追蹤",
+    "nodes.iou_tracking.minimum_iou": "最低 IoU",
+    "nodes.iou_tracking.max_absence_seconds": "追蹤保留秒數",
+    "nodes.iou_tracking.person_labels": "人物標籤",
+    "nodes.iou_tracking.object_labels": "物品標籤"
+  },
+  "en": {
+    "nodes.iou_tracking.title": "Local person tracking",
+    "nodes.iou_tracking.category": "Tracking",
+    "nodes.iou_tracking.minimum_iou": "Minimum IoU",
+    "nodes.iou_tracking.max_absence_seconds": "Track retention (seconds)",
+    "nodes.iou_tracking.person_labels": "Person labels",
+    "nodes.iou_tracking.object_labels": "Object labels"
+  }
+}

@@ -71,6 +71,22 @@ class CameraSpoolTests(unittest.TestCase):
         self.assertFalse(producer.is_alive())
         self.assertTrue(producer.done_event.is_set())
 
+    def test_shared_store_path_survives_windows_resolve_prefix_changes_but_rejects_foreign_store(self):
+        original, _, directory = self.make()
+        store = original.store
+        extended = Path("\\\\?\\" + str(store.directory))
+        self.assertNotEqual(extended, store.directory)
+        with patch.object(Path, "resolve", return_value=extended):
+            producer = CameraSpoolProducer(0, {"kind": "camera"}, store.directory,
+                                           threading.Event(), threading.Event(), store=store)
+        self.assertIs(producer.directory, store.directory)
+        self.assertIs(producer.store, store)
+        self.assertFalse(directory.exists(), "Shared-store construction must not create camera input")
+        foreign = CameraInputStore(directory.parent / "foreign")
+        with self.assertRaisesRegex(ValueError, "share a directory"):
+            CameraSpoolProducer(0, {"kind": "camera"}, directory,
+                                threading.Event(), threading.Event(), store=foreign)
+
     def test_slow_reader_cannot_block_capture_or_drop_frames_and_times_are_exact(self):
         opened = []
         producer, camera, directory = self.make(on_opened=opened.append)
@@ -240,12 +256,12 @@ class CameraSpoolTests(unittest.TestCase):
     def test_playback_reader_reuses_each_chunk_decoder_and_original_pixels(self):
         producer, camera, directory = self.make()
         self.capture(producer, camera)
-        with patch("server.input.camera_store.av.open", wraps=av.open) as opened:
+        with patch("server.input.camera_reader.av.open", wraps=av.open) as opened:
             list(producer.packets())
         self.assertEqual(opened.call_count, 3, "Analysis opens once per input chunk, not once per frame")
         reader = producer.store.reader()
         try:
-            with patch("server.input.camera_store.av.open", wraps=av.open) as opened:
+            with patch("server.input.camera_reader.av.open", wraps=av.open) as opened:
                 for sequence, original in enumerate(camera.frames, start=1):
                     np.testing.assert_array_equal(reader.read(sequence), original)
             self.assertEqual(opened.call_count, 3, "Playback shares the same sequential decoder implementation")
@@ -339,7 +355,7 @@ class CameraSpoolTests(unittest.TestCase):
             store = CameraInputStore(directory)
             reader = store.reader()
             self.assertFalse(directory.exists())
-            with patch("server.input.camera_store.av.open") as opened:
+            with patch("server.input.camera_reader.av.open") as opened:
                 self.assertIsNone(reader.read(1))
                 opened.assert_not_called()
             reader.close()
@@ -371,7 +387,7 @@ class CameraSpoolTests(unittest.TestCase):
         self.capture(producer, camera)
         reader = producer.store.reader()
         try:
-            with patch("server.input.camera_store.av.open", side_effect=OSError("decoder unavailable")):
+            with patch("server.input.camera_reader.av.open", side_effect=OSError("decoder unavailable")):
                 with self.assertRaisesRegex(OSError, "decoder unavailable"):
                     reader.read(1)
             self.assertEqual(producer.store.stats()["read_leases"], 0)

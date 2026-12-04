@@ -1,4 +1,0 @@
-interface:
-  display_name: "MRT 前端方向"
-  short_description: "維護 MRT 前端功能分層、可重用 UI、統一主題及多語系"
-  default_prompt: "使用 $mrt-frontend 維護前端結構並重用既有元件與風格。"

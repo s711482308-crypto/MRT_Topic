@@ -1,32 +1,20 @@
 ---
 name: mrt-development
-description: MRT 專案的全域大方向與技能導航；開始開發、操作或檢查此儲存庫時使用。
+description: MRT 專案的開發與操作入口；開始修改、操作或檢查此儲存庫時使用。
 ---
 
-# MRT 開發大方向
+# MRT 開發
 
-- Skills 只保留關鍵要求，介面與參數以目前程式和設定為準。
-- 優先擴充既有功能並沿用技術與命名。
-- 每個檔案維持清楚職責，不為縮短行數拆檔。
-- 只有真實共用需求才抽出共用能力，不建立空層級。
-- 資源集中於 assets。
-- 重構後清除確認未使用的程式與包裝。
-- 分析結果與 overlay metadata 僅留在記憶體，不保存或匯出。
-- 驗證不另存 QA 結果。
-- 來源影片、模型、設定與前端建置資產依原有用途保存。
-- 已授權的鏡頭原始輸入可暫存於 assets/backend/input-cache，與分析結果分開管理。
-- 使用根目錄 start.ps1 自動檢查環境、依賴與前端建置後啟動。
-- 需要開發工具時使用 start.ps1 的 -Dev 選項。
-- 專案 Python 安裝與啟動限定同一 backend/.venv 隔離環境。
-- 前端依賴留在 frontend/node_modules。
-- 不做全域安裝。
-- 正常停止使用 Ctrl+C。
-- 必要時由根 stop.ps1 核對程序後停止。
-- 依變更範圍執行有意義的型別、lint、單元與流程檢查。
+MRT 以 Python 節點圖分析影片／鏡頭，FastAPI 提供服務，原生 TypeScript／Vite 工作台控制與播放。`backend/server.py` 啟動 `app.application:build_app`；`frontend/src/main.ts` 進入工作台，演算法在 `nodes/`，流程設定在 `assets/backend/pipeline.json`。
 
-## 任務導航
+核心不匯入具體節點，前端不重做辨識；shared 不反向依賴 feature。分析結果只留記憶體；未用完的鏡頭原始片段不得刪除。
 
-- 後端結構或介面變更使用 [後端大方向](../mrt-backend/SKILL.md)。
-- 前端結構或 UI 變更使用 [前端大方向](../mrt-frontend/SKILL.md)。
-- 模型、非同步推論或追蹤補償變更，再讀 [推論專題](../mrt-inference/SKILL.md)。
-- 視訊、逐幀對齊或播放效能變更，再讀 [播放專題](../mrt-playback/SKILL.md)。
+僅讀本次相關指引：
+- 環境／命令：[操作](references/operations.md)。
+- 來源／鏡頭探測／服務交易：[後端](references/backend.md)。
+- 互動／狀態：[前端](references/frontend.md)。
+- API／CLI／節點：[介面](references/interfaces.md)。
+- 模型／時序：[推論](references/inference.md)。
+- 視訊／緩衝：[播放](references/playback.md)。
+
+預設與型別以程式宣告為準。改功能或介面時，同步維護獨立人類版 `docs/skills/mrt-development/`。

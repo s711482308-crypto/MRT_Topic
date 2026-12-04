@@ -1,5 +1,5 @@
 import type { I18n } from "../../../shared/localization/i18n";
-import type { SourceContext, SourceController } from "../../../shared/types/sources";
+import type { SourceContext, SourceController } from "../domain/types";
 import { textElement } from "../../../shared/dom";
 import { buttonMarkup, iconButton, textFieldMarkup } from "../../../shared/presentation/controls";
 import { emptyMessage, panelHeadingMarkup } from "../../../shared/presentation/panels";
@@ -7,21 +7,25 @@ import { videoTime } from "../../../shared/format";
 
 export const sourcePanelMarkup = String.raw`<aside class="source-panel" aria-labelledby="source-heading">
         ${panelHeadingMarkup("source-heading", "sources", "source-count")}
-        <label class="upload-zone" id="upload-zone" for="upload"><span class="upload-icon" aria-hidden="true">＋</span><strong data-i18n="uploadVideo"></strong><span data-i18n="dropVideo"></span><small data-i18n="formats"></small><input id="upload" type="file" accept=".mp4,.avi,.mov,.mkv,.webm,.m4v,video/*"></label>
-        <div id="upload-status" class="upload-status" role="status" hidden></div>
-        <details class="source-form" id="camera-details"><summary data-i18n="addCamera"></summary><form id="camera-form">
+        <div class="source-actions"><label class="upload-zone" id="upload-zone" for="upload"><span class="upload-icon" aria-hidden="true">＋</span><strong data-i18n="uploadVideo"></strong><span class="sr-only" data-i18n="dropVideo"></span><small class="sr-only" data-i18n="formats"></small><input id="upload" type="file" accept=".mp4,.avi,.mov,.mkv,.webm,.m4v,video/*"></label>
+        <details class="source-form" id="camera-details"><summary><span data-i18n="addCamera"></span><small id="camera-status" role="status" hidden></small></summary><form id="camera-form">
           ${textFieldMarkup({ id: "camera-name", labelKey: "cameraName", required: true, maxLength: 80 })}
           ${textFieldMarkup({ id: "camera-device", labelKey: "cameraDevice", placeholderKey: "cameraDevicePlaceholder", required: true })}
           ${buttonMarkup({ id: "camera-submit", labelKey: "connectCamera", icon: "+" })}
-        </form></details>
+          <p id="camera-error" class="camera-error" role="alert" hidden></p>
+        </form></details></div><div id="upload-status" class="upload-status" role="status" hidden></div>
         <div id="sources" class="source-list"></div>
+        <section id="analysis-selection" class="analysis-selection" aria-labelledby="analysis-selection-title"><details class="analysis-selection-info"><summary><span id="analysis-selection-title" data-i18n="analysisSources"></span><span id="selection-count" class="count"></span></summary><p data-i18n="sourceSelectionHelp"></p></details></section>
       </aside>`;
 
 
 
 export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: SourceController) {
   const element = <T extends HTMLElement = HTMLElement>(id: string): T => root.querySelector<T>(`#${id}`)!;
-  const text = (id: string, value: string | number): void => { element(id).textContent = String(value); };
+  const text = (id: string, value: string | number): void => {
+    const target = element(id), next = String(value);
+    if (target.textContent !== next) target.textContent = next;
+  };
   const t = (key: string, values?: Record<string, string | number>): string => i18n.t(key, values);
   const input = element<HTMLInputElement>("upload");
   let sourcesKey = "";
@@ -30,17 +34,26 @@ export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: Sou
   function render(): void {
     const { uploading, uploadProgress } = controller.state;
     element("upload-zone").classList.toggle("busy", uploading);
+    element("upload-zone").title = `${t("dropVideo")} · ${t("formats")}`;
     input.disabled = uploading;
     element("upload-status").hidden = !uploading;
     text("upload-status", t(uploadProgress >= 100 ? "uploadValidating" : "uploading", { progress: uploadProgress }));
     element<HTMLButtonElement>("camera-submit").disabled = controller.state.addingCamera;
     element<HTMLInputElement>("camera-name").disabled = controller.state.addingCamera;
     element<HTMLInputElement>("camera-device").disabled = controller.state.addingCamera;
+    element("camera-status").hidden = !controller.state.addingCamera;
+    text("camera-status", controller.state.addingCamera ? t("checkingCamera") : "");
+    const cameraError = controller.state.cameraError;
+    element("camera-error").hidden = !cameraError;
+    text("camera-error", cameraError ? t(i18n.has(`error_${cameraError}`) ? `error_${cameraError}` : "error_request") : "");
+    element<HTMLInputElement>("camera-device").setAttribute("aria-invalid", String(!!cameraError));
+    if (cameraError) element<HTMLDetailsElement>("camera-details").open = true;
+    text("selection-count", t("sourceSelectionCount", { count: controller.state.checkedSourceIds.length }));
     renderSources();
   }
   function renderSources(): void {
-    const { sources, selectedId, uploading, deleting } = controller.state;
-    const signature = JSON.stringify([i18n.locale, sources, selectedId, context.activeSourceId, context.runActive, context.playing, uploading, deleting]);
+    const { sources, selectedId, uploading, deleting, checkedSourceIds } = controller.state;
+    const signature = JSON.stringify([i18n.locale, sources, selectedId, context, uploading, deleting, checkedSourceIds]);
     if (signature === sourcesKey) return;
     sourcesKey = signature;
     text("source-count", sources.length);
@@ -49,10 +62,20 @@ export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: Sou
     if (!sources.length) list.append(emptyMessage(t("noSources")));
     for (const source of sources) {
       const item = textElement("div", `source-item${source.id === selectedId ? " selected" : ""}`);
+      item.classList.toggle("source-checked", checkedSourceIds.includes(source.id));
+      item.classList.add("with-source-selection");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = checkedSourceIds.includes(source.id);
+      checkbox.className = "source-checkbox";
+      checkbox.setAttribute("aria-label", t("selectAnalysisSource", { name: source.name }));
+      checkbox.disabled = !!context.selectionLocked;
+      checkbox.addEventListener("change", () => controller.toggleCheckedSource(source.id));
+      item.append(checkbox);
       const select = textElement("button", "source-select");
       select.type = "button";
       select.setAttribute("aria-pressed", String(source.id === selectedId));
-      const glyph = textElement("span", "source-glyph", "▤");
+      const glyph = textElement("span", "source-glyph", source.kind === "camera" ? "◉" : "▷");
       glyph.setAttribute("aria-hidden", "true");
       const copy = textElement("span", "source-copy");
       const title = textElement("strong", "", source.name);
@@ -60,14 +83,18 @@ export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: Sou
       const metadata = source.kind === "camera" ? t("cameraSource") : t("sourceMetadata", {
         duration: videoTime(source.duration_seconds ?? 0), width: source.width ?? "—", height: source.height ?? "—",
       });
-      copy.append(title, textElement("small", "", metadata));
-      if (context.activeSourceId === source.id && (context.runActive || context.playing)) copy.append(textElement("small", "active-indicator", t(context.playing ? "playing" : "state_running")));
+      const details = textElement("span", "source-meta");
+      details.append(textElement("small", "", metadata));
+      const active = context.activeSourceIds?.includes(source.id) ?? (context.runActive && context.activeSourceId === source.id);
+      const playing = context.playingSourceIds?.includes(source.id) ?? (context.playing && context.activeSourceId === source.id);
+      if (active || playing) details.append(textElement("small", "active-indicator", t(playing ? "playing" : "state_running")));
+      copy.append(title, details);
       select.append(glyph, copy);
       select.addEventListener("click", () => {
         controller.select(source.id);
       });
       const remove = iconButton("×", t("deleteSource", { name: source.name }), "danger");
-      remove.disabled = deleting || ((context.runActive || !!context.playing) && context.activeSourceId === source.id);
+      remove.disabled = deleting || active || !!playing;
       remove.addEventListener("click", () => void controller.removeSource(source.id));
       item.append(select, remove);
       list.append(item);
@@ -81,6 +108,10 @@ export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: Sou
   }
   input.addEventListener("change", () => void importFile(input.files?.[0]));
   const cameraForm = element<HTMLFormElement>("camera-form");
+  element("camera-device").setAttribute("aria-describedby", "camera-error");
+  element<HTMLDetailsElement>("camera-details").addEventListener("toggle", (event) => {
+    if (!(event.currentTarget as HTMLDetailsElement).open) controller.clearCameraError();
+  });
   element<HTMLButtonElement>("camera-submit").type = "submit";
   cameraForm.addEventListener("submit", async (event) => {
     event.preventDefault();

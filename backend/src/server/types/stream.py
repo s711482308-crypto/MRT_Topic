@@ -10,6 +10,7 @@ class FramePacket:
     index: int
     timestamp: float
     frame: Any
+    capture_timestamp: float | None = None
 
 
 @dataclass(frozen=True)

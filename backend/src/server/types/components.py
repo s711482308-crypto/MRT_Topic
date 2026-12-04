@@ -13,9 +13,6 @@ class BaseDetector(ABC):
     def close(self) -> None:
         """Release owned model workers before a run becomes terminal."""
 
-    def needs_frame(self, timestamp: float) -> bool:
-        return False
-
     def detect_at(self, frame: Any, timestamp: float) -> list[Detection]:
         return self.detect(frame)
 
@@ -33,17 +30,6 @@ class BaseTracker(ABC):
     def update(self, boxes: Sequence[Box], timestamp: float) -> list[int]:
         """Return run-local IDs in the same order as the supplied boxes."""
         ...
-
-    @abstractmethod
-    def mark(self, identifier: int, timestamp: float, memory_seconds: float) -> None:
-        """Remember a candidate mark on the video timeline."""
-        ...
-
-    @abstractmethod
-    def is_marked(self, identifier: int, timestamp: float) -> bool:
-        """Report whether a run-local mark remains valid."""
-        ...
-
 
 class BaseAssociator(ABC):
     @abstractmethod
@@ -73,11 +59,6 @@ class BaseActionRecognizer(ABC):
         ...
 
     @abstractmethod
-    def needs_frame(self, timestamp: float) -> bool:
-        """Report whether a source frame is due for temporal sampling."""
-        ...
-
-    @abstractmethod
     def process(self, frame: Any, persons: list[dict],
                 timestamp: float) -> tuple[list[dict], dict]:
         """Return people with action results and the recognizer status."""
@@ -98,10 +79,9 @@ class BaseFrameAnalyzer(ABC):
         """Read current action readiness, including work drained during close."""
         return None
 
-    @abstractmethod
-    def needs_frame(self, timestamp: float) -> bool:
-        """Report whether this pipeline requires the native source frame."""
-        ...
+    def analyze_packet(self, packet: Any, source_id: str, group_id: str | None = None) -> AnalysisResult:
+        """Default source adapter for custom complete-analysis entry points."""
+        return self.analyze(packet.frame, packet.timestamp)
 
     @abstractmethod
     def analyze(self, frame: Any, timestamp: float) -> AnalysisResult:

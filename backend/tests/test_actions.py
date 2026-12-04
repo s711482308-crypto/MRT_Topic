@@ -6,7 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from app.actions.onnx import ActionAnalyzer, load_labels
+
+from nodes.onnx_action.deployment import load_labels
+from nodes.onnx_action.recognizer import ActionAnalyzer
 
 
 class FakeSession:
@@ -77,14 +79,12 @@ class ActionTests(unittest.TestCase):
         self.addCleanup(analyzer.close)
         return analyzer
 
-    def drive_source_frames(self, analyzer, fps, stride, seconds):
-        """Model the service's native-frame scheduler, including stride skips."""
+    def drive_source_frames(self, analyzer, fps, seconds):
+        """Feed every source frame; temporal sampling belongs to the recognizer."""
         sampled = []
         first_prediction = None
         for index in range(int(fps * seconds) + 1):
             timestamp = index / fps
-            if index % stride and not analyzer.needs_frame(timestamp):
-                continue
             previous = analyzer.frames[-1][0] if analyzer.frames else None
             people, status = analyzer.process(self.frame, [self.person], timestamp)
             if analyzer.frames and analyzer.frames[-1][0] != previous:
@@ -125,21 +125,19 @@ class ActionTests(unittest.TestCase):
         self.assertEqual([row[0] for row in analyzer.frames], [0])
         self.assertAlmostEqual(analyzer.next_sample_at, 0.1)
 
-    def test_native_frame_requests_preserve_action_sampling_across_yolo_strides(self):
+    def test_full_source_frames_preserve_training_sampling_and_roi_reference_time(self):
         self.config["model_contract"]["clip_frames"] = 16
         self.config["preprocessing"]["sample_interval_seconds"] = 4 / 30
         self.config["preprocessing"]["roi_frame_index"] = 8
         expected = [index / 30 for index in range(0, 121, 4)]
-        for stride in (1, 3, 5):
-            with self.subTest(stride=stride):
-                session = FakeSession(clip_frames=16)
-                analyzer = self.analyzer(session)
-                sampled, first_prediction, status = self.drive_source_frames(analyzer, 30, stride, 4)
-                np.testing.assert_allclose(sampled, expected)
-                self.assertEqual(status["state"], "ready", status)
-                self.assertAlmostEqual(first_prediction, 32 / 30)
-                self.assertTrue(session.feeds)
-                self.assertEqual(session.feeds[0]["input_tensor"].shape, (1, 3, 16, 4, 4))
+        session = FakeSession(clip_frames=16)
+        analyzer = self.analyzer(session)
+        sampled, first_prediction, status = self.drive_source_frames(analyzer, 30, 4)
+        np.testing.assert_allclose(sampled, expected)
+        self.assertEqual(status["state"], "ready", status)
+        self.assertAlmostEqual(first_prediction, 32 / 30)
+        self.assertTrue(session.feeds)
+        self.assertEqual(session.feeds[0]["input_tensor"].shape, (1, 3, 16, 4, 4))
 
     def test_non_30fps_sampling_rounds_each_target_without_cumulative_drift(self):
         self.config["model_contract"]["clip_frames"] = 16
@@ -148,7 +146,7 @@ class ActionTests(unittest.TestCase):
         for fps in (25, 24000 / 1001):
             with self.subTest(fps=fps):
                 analyzer = self.analyzer(FakeSession(clip_frames=16))
-                sampled, _, status = self.drive_source_frames(analyzer, fps, 5, 20)
+                sampled, _, status = self.drive_source_frames(analyzer, fps, 20)
                 last_source_time = int(fps * 20) / fps
                 targets = np.arange(int((last_source_time + 1e-9) / interval) + 1) * interval
                 expected = np.ceil(targets * fps - 1e-9) / fps
@@ -165,7 +163,7 @@ class ActionTests(unittest.TestCase):
         self.config["preprocessing"]["roi_frame_index"] = 8
         session = FakeSession(clip_frames=16)
         analyzer = self.analyzer(session)
-        _, first_prediction, status = self.drive_source_frames(analyzer, 6, 1, 5)
+        _, first_prediction, status = self.drive_source_frames(analyzer, 6, 5)
         self.assertEqual(status["state"], "warming_up")
         self.assertEqual(status["reason"], "sampling_gap")
         self.assertLess(status["buffered_frames"], 16)
@@ -178,7 +176,7 @@ class ActionTests(unittest.TestCase):
         self.config["preprocessing"]["roi_frame_index"] = 8
         session = FakeSession(clip_frames=16)
         analyzer = self.analyzer(session)
-        sampled, first_prediction, status = self.drive_source_frames(analyzer, 7.5, 1, 4)
+        sampled, first_prediction, status = self.drive_source_frames(analyzer, 7.5, 4)
         self.assertEqual(status["state"], "ready", status)
         self.assertAlmostEqual(first_prediction, 8 * interval)
         self.assertAlmostEqual(analyzer.frames[-1][0] - analyzer.frames[0][0], 15 * interval)

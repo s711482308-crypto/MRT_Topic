@@ -5,7 +5,7 @@ from fastapi.routing import APIRoute
 
 from ..media.types import MediaOffer
 from ..media.updates import send_updates
-from ..types.requests import StartRun
+from ..types.requests import StartAnalysisBatch, StartRun, StartTrackingGroup
 
 
 class _LiveResultRoute(APIRoute):
@@ -32,6 +32,30 @@ def run_router(service, peers) -> APIRouter:
     @router.post("", status_code=201)
     def start_run(payload: StartRun):
         return service.start_run(payload.source_id, payload.confidence, payload.frame_stride)
+
+    @router.get("/group/current")
+    def current_tracking_group():
+        return service.current_batch()
+
+    @router.post("/group", status_code=201)
+    def start_tracking_group(payload: StartTrackingGroup):
+        return service.start_tracking_group(payload.source_ids, payload.confidence, payload.frame_stride)
+
+    @router.post("/group/stop")
+    def stop_tracking_group():
+        return service.runs.stop_group()
+
+    @router.get("/batch/current")
+    def current_batch():
+        return service.current_batch()
+
+    @router.post("/batch", status_code=201)
+    def start_batch(payload: StartAnalysisBatch):
+        return service.start_batch(payload.source_ids, payload.confidence, payload.frame_stride)
+
+    @router.post("/batch/stop")
+    def stop_batch():
+        return service.runs.stop_batch()
 
     @router.get("/{run_id}")
     def run_status(run_id: str):

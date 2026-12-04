@@ -32,8 +32,9 @@ def file_packets(producer, packets, stop_event):
 
 
 class RunConsumer:
-    def __init__(self, create_analyzer):
+    def __init__(self, create_analyzer, on_finished=None):
         self.create_analyzer = create_analyzer
+        self.on_finished = on_finished
 
     def process(self, run: Run, source: dict, path: Path | str | int):
         producer = analyzer = stream = None
@@ -62,10 +63,12 @@ class RunConsumer:
                 stream = file_packets(producer, packets, run.stop_event)
             producer.start()
             with run.lock:
-                if not run.capture_stop_event.is_set():
+                if not run.capture_stop_event.is_set() and not run.stop_event.is_set():
                     run.data["state"] = "running"
             started = time.perf_counter()
+            input_started = time.perf_counter()
             for packet in stream:
+                input_seconds = time.perf_counter() - input_started
                 if run.stop_event.is_set():
                     break
                 if isinstance(packet, InputComplete):
@@ -79,23 +82,19 @@ class RunConsumer:
                     break
                 if isinstance(packet, InputSegmentComplete):
                     run.finish_segment(packet.frame_count)
+                    input_started = time.perf_counter()
                     continue
                 index = packet.index + 1
-                result = analyzer.analyze(packet.frame, packet.timestamp)
+                if camera and run.data["tracking_group_id"] and packet.capture_timestamp is None:
+                    raise RunError("capture_timestamp_missing", 422)
+                analyze_packet = getattr(analyzer, "analyze_packet", None)
+                analysis_started = time.perf_counter()
+                result = (analyze_packet(packet, source["id"], run.data["tracking_group_id"])
+                          if analyze_packet else analyzer.analyze(packet.frame, packet.timestamp))
+                run.record_analysis_work(packet.timestamp, input_seconds + time.perf_counter() - analysis_started)
                 processed += 1
-                with run.lock:
-                    metadata = run.publish_analysis(packet, result)
-                    run.events.extend(deepcopy(result.events))
-                    metrics = getattr(analyzer, "metrics", lambda: {})()
-                    run.model_metrics = deepcopy(metrics) if isinstance(metrics, dict) else {}
-                    run.data.update(
-                        analysis_timestamp=result.timestamp,
-                        analysis_size=dict(width=packet.frame.shape[1], height=packet.frame.shape[0]),
-                        processed_frames=processed,
-                        video_seconds=round(packet.timestamp, 3),
-                        processing_fps=round(processed / max(time.perf_counter() - started, 0.001), 2),
-                        alert_level=result.alert_level, persons=metadata["persons"], objects=metadata["objects"],
-                        action=metadata["action"])
+                self._publish_result(run, packet, result, analyzer, processed, started)
+                input_started = time.perf_counter()
             if not run.stop_event.is_set() and processed == 0:
                 raise RunError("invalid_video", 422)
             if eof_complete and not run.stop_event.is_set():
@@ -145,20 +144,48 @@ class RunConsumer:
                     logger.exception("Analysis resources failed to close")
                     if terminal_error is None:
                         terminal_error = dict(code="inference_failed", detail="inference_failed")
-            with run.lock:
-                run.input_queue = None
-                if final_action is not None:
-                    run.data["action"] = deepcopy(final_action)
-                if terminal_error is not None:
-                    run.data.update(state="failed", error=terminal_error)
-                else:
-                    stopped = requested_stop or run.data["state"] == "stopping"
-                    run.data["state"] = "stopped" if stopped else "completed"
-                    if run.data["state"] == "completed":
-                        if not run.timeline_complete(index):
-                            run.data.update(state="failed", error=dict(code="incomplete_analysis", detail="incomplete_analysis"))
-                        else:
-                            run.data["total_frames"] = index
-                            if not camera:
-                                run.data["video_seconds"] = round(index / source["fps"], 3)
-                            run._sync_playback()
+            if self.on_finished is not None:
+                try:
+                    self.on_finished(run)
+                except Exception:
+                    logger.exception("Group workflow resources failed to close")
+                    terminal_error = terminal_error or dict(code="inference_failed", detail="inference_failed")
+            self._finish_run(run, source, index, camera, requested_stop, terminal_error, final_action)
+
+    @staticmethod
+    def _publish_result(run, packet, result, analyzer, processed, started):
+        """Publish exact-frame data and its current run view under the same lock."""
+        with run.lock:
+            metadata = run.publish_analysis(packet, result)
+            run.events.extend(deepcopy(result.events))
+            metrics = getattr(analyzer, "metrics", lambda: {})()
+            run.model_metrics = deepcopy(metrics) if isinstance(metrics, dict) else {}
+            run.data.update(
+                analysis_timestamp=result.timestamp,
+                analysis_size=dict(width=packet.frame.shape[1], height=packet.frame.shape[0]),
+                processed_frames=processed,
+                video_seconds=round(packet.timestamp, 3),
+                processing_fps=round(processed / max(time.perf_counter() - started, 0.001), 2),
+                alert_level=result.alert_level, persons=metadata["persons"], objects=metadata["objects"],
+                action=metadata["action"])
+
+    @staticmethod
+    def _finish_run(run, source, index, camera, requested_stop, terminal_error, final_action):
+        """Publish terminal state only after input, analyzer and group cleanup."""
+        with run.lock:
+            run.input_queue = None
+            if final_action is not None:
+                run.data["action"] = deepcopy(final_action)
+            if terminal_error is not None:
+                run.data.update(state="failed", error=terminal_error)
+            else:
+                stopped = requested_stop or run.data["state"] == "stopping"
+                run.data["state"] = "stopped" if stopped else "completed"
+                if run.data["state"] == "completed":
+                    if not run.timeline_complete(index):
+                        run.data.update(state="failed", error=dict(code="incomplete_analysis", detail="incomplete_analysis"))
+                    else:
+                        run.data["total_frames"] = index
+                        if not camera:
+                            run.data["video_seconds"] = round(index / source["fps"], 3)
+                        run._sync_playback()

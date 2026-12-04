@@ -5,9 +5,10 @@ import unittest
 from concurrent.futures import Future
 
 import numpy as np
-from app.detectors.motion import MotionDetector
 from server.types.components import BaseDetector
 from server.types.contracts import Detection
+
+from nodes.yolo_detection.motion import MotionDetector
 
 BOX = (40.0, 40.0, 100.0, 100.0)
 TEXTURE = np.random.default_rng(7).integers(40, 240, (60, 60, 3), dtype=np.uint8)
@@ -91,7 +92,6 @@ class MotionDetectorTests(unittest.TestCase):
             self.assert_box(current, index)
             self.assertIsNot(first[0], current[0])
         self.assertEqual(heavy.calls, 1)
-        self.assertTrue(motion.needs_frame(9 / 30))
         self.assertGreater(motion.metrics()["detector_fps"], 0)
         self.assertIsNotNone(motion.metrics()["detector_ms"])
 
