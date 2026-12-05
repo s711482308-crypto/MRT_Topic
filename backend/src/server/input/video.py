@@ -13,10 +13,54 @@ import cv2
 
 from ..core.errors import RunError
 from ..types.stream import FramePacket, InputComplete, InputOpened
-from ..utils.video import fit_frame
+from ..utils.video import file_timing, fit_frame
 from .capture import open_capture
 
 logger = logging.getLogger(__name__)
+
+
+class _FileClock:
+    """Normalize decoded presentation times and bridge gaps at the nominal FPS."""
+
+    def __init__(self, fps):
+        self.fps = fps
+        self.origin_ms = None
+        self.previous = None
+        self.anchor_time = 0.0
+        self.anchor_index = 0
+
+    def observe(self, index, position_ms):
+        timestamp = self.anchor_time + (index - self.anchor_index) / self.fps
+        if math.isfinite(position_ms) and position_ms >= 0:
+            if self.origin_ms is None:
+                self.origin_ms = position_ms - timestamp * 1000
+            native = (position_ms - self.origin_ms) / 1000
+            if self.previous is None or native > self.previous:
+                timestamp = self.anchor_time = native
+                self.anchor_index = index
+        self.previous = timestamp
+        return timestamp
+
+
+class FileFrameDecoder:
+    """Read packets in source order using decoded PTS and the shared frame size limit."""
+
+    def __init__(self, fps: float):
+        if not math.isfinite(fps) or fps <= 0:
+            raise ValueError("invalid_video_metadata")
+        self._clock = _FileClock(fps)
+        self._index = 0
+        self.original_size: tuple[int, int] | None = None
+
+    def read(self, capture) -> FramePacket | None:
+        ok, frame = capture.read()
+        if not ok or frame is None:
+            return None
+        self.original_size = (frame.shape[1], frame.shape[0])
+        index = self._index
+        timestamp = self._clock.observe(index, capture.get(cv2.CAP_PROP_POS_MSEC))
+        self._index += 1
+        return FramePacket(index, timestamp, fit_frame(frame))
 
 
 class FileFrameReader:
@@ -25,6 +69,7 @@ class FileFrameReader:
     def __init__(self, path: Path):
         self._capture = open_capture(path, live=False)
         self._sequence = 0
+        self._seek_cancelled = threading.Event()
         if not self._capture.isOpened():
             self.close()
             raise RunError("video_decode_failed", 422)
@@ -34,13 +79,27 @@ class FileFrameReader:
             raise ValueError("File frame sequence must be a positive integer")
         if self._capture is None:
             return None
-        if sequence != self._sequence + 1 and not self._capture.set(cv2.CAP_PROP_POS_FRAMES, sequence - 1):
-            raise RunError("video_decode_failed", 422)
+        # Seeking to a frame number uses average FPS in OpenCV's file backend.
+        # Count decoded frames instead. Two distinct frames can share a PTS.
+        if sequence <= self._sequence:
+            if not self._capture.set(cv2.CAP_PROP_POS_FRAMES, 0):
+                raise RunError("video_decode_failed", 422)
+            self._sequence = 0
+        while self._sequence < sequence - 1:
+            if self._seek_cancelled.is_set():
+                raise RuntimeError("File playback seek was cancelled")
+            if not self._capture.grab():
+                return None
+            self._sequence += 1
         ok, frame = self._capture.read()
         if not ok or frame is None:
             return None
         self._sequence = sequence
         return fit_frame(frame)
+
+    def cancel_seek(self):
+        """Signal a sequential scan without touching its worker-owned decoder."""
+        self._seek_cancelled.set()
 
     def close(self):
         capture, self._capture = self._capture, None
@@ -87,7 +146,15 @@ class VideoProducer(threading.Thread):
         # Container metadata may differ slightly from the number decoded.
         tolerance = max(2, expected * 0.01)
         if expected > 0 and self.frame_count + tolerance < expected:
-            return "video_decode_failed"
+            # Older source catalogs include FPS-derived counts for containers
+            # without a declared count (e.g. VFR Matroska). Check the original
+            # stream before reporting truncation of a previously uploaded file.
+            try:
+                declared, _ = file_timing(self.path)
+            except (OSError, ValueError):
+                return "video_decode_failed"
+            if declared is not None and self.frame_count + max(2, declared * 0.01) < declared:
+                return "video_decode_failed"
         return None
 
     def run(self):
@@ -97,21 +164,20 @@ class VideoProducer(threading.Thread):
                 return
             fps = float(self.source["fps"])
             expected = int(self.source.get("total_frames") or 0)
-            if not math.isfinite(fps) or fps <= 0 or expected < 0:
+            if expected < 0:
                 raise ValueError("invalid_video_metadata")
+            decoder = FileFrameDecoder(fps)
             capture = open_capture(self.path, live=False)
             if not capture.isOpened():
                 self.terminal_error = "invalid_video"
             else:
                 while not self.stop_event.is_set():
-                    ok, frame = capture.read()
-                    if not ok or frame is None:
+                    packet = decoder.read(capture)
+                    if packet is None:
                         self.terminal_error = self._eof_error(expected)
                         break
-                    frame = fit_frame(frame)
-                    index = self.frame_count
-                    packet = FramePacket(index=index, timestamp=index / fps, frame=frame)
-                    if index == 0 and self.on_opened:
+                    if packet.index == 0 and self.on_opened:
+                        frame = packet.frame
                         self.on_opened(InputOpened(fps, frame.shape[1], frame.shape[0]))
                     self.frame_count += 1
                     if not self._publish(packet):

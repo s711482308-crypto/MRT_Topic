@@ -28,7 +28,9 @@ class OnnxReIDNode(FunctionNode):
         self.worker = ModelWorker(lambda model: PersonFeatureEncoder(model, **config.model_dump()))
 
     def detect(self, tracks: PersonTracks, model: EmbeddingModel) -> PersonFeatures:
-        return self.worker.get(model).encode_tracks(tracks)
+        # Torso evidence corroborates cross-source candidates. Retain the
+        # configured behavior for jobs whose source count is unknown.
+        return self.worker.get(model).encode_tracks(tracks, include_torso=self.context.source_count != 1)
 
     def close(self):
         self.worker.close()

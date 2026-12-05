@@ -421,7 +421,7 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
             await track.recv()
         return peers, peer, runs, track
 
-    async def test_terminal_presentation_ack_releases_peer_and_legacy_timeout_is_bounded(self):
+    async def test_terminal_presentation_ack_releases_peer_and_missing_ack_times_out(self):
         for acknowledge in (True, False):
             with self.subTest(acknowledge=acknowledge):
                 peers, peer, runs, track = await self.ended_signaling_peer()

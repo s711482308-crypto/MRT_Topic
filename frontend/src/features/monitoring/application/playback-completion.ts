@@ -6,13 +6,11 @@ interface FinalFrame {
 }
 
 const PRESENTATION_TIMEOUT_MS = 10_000;
-const LEGACY_GRACE_MS = 1000;
 
 /** Finish only after the compositor and exact metadata agree on the final frame. */
 export class PlaybackCompletion {
   private target: FinalFrame | null = null;
   private presented: FinalFrame | null = null;
-  private legacy = false;
   private acknowledged = false;
   private timeout: number | null = null;
   private drainTimer: number | null = null;
@@ -22,12 +20,12 @@ export class PlaybackCompletion {
 
   constructor(private readonly closed: () => void) {}
 
-  request(value: unknown, runId: string, channel: RTCDataChannel, firstFramePresented: boolean): boolean {
+  request(value: unknown, runId: string, channel: RTCDataChannel): boolean {
     if (!value || typeof value !== "object") return false;
     const end = value as Record<string, unknown>;
     if (end.type !== "playback-ended" || end.run_id !== runId) return false;
-    if (!("sequence" in end) && !("pts" in end)) {
-      this.requestLegacy(firstFramePresented);
+    if (end.sequence === null && end.pts === null && !this.target && !this.presented) {
+      this.finish(this.generation);
       return true;
     }
     if (!Number.isSafeInteger(end.sequence) || (end.sequence as number) < 1
@@ -35,21 +33,9 @@ export class PlaybackCompletion {
     const target = { sequence: end.sequence as number, pts: end.pts as number };
     if (this.target) return this.target.sequence === target.sequence && this.target.pts === target.pts;
     this.target = target;
-    this.legacy = false;
-    this.clearTimeout();
     this.armTimeout(PRESENTATION_TIMEOUT_MS);
     this.acknowledge(channel);
     return true;
-  }
-
-  private requestLegacy(firstFramePresented: boolean): void {
-    if (this.target) return;
-    this.legacy = true;
-    if (firstFramePresented && this.timeout === null) this.armTimeout(LEGACY_GRACE_MS);
-  }
-
-  firstFramePresented(): void {
-    if (this.legacy && this.timeout === null) this.armTimeout(LEGACY_GRACE_MS);
   }
 
   observe(frame: FrameMetadata, channel: RTCDataChannel | null): void {
@@ -100,6 +86,6 @@ export class PlaybackCompletion {
     this.drainChannel = null;
     this.drained = null;
     this.target = this.presented = null;
-    this.legacy = this.acknowledged = false;
+    this.acknowledged = false;
   }
 }

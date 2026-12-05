@@ -1,11 +1,26 @@
-"""Isolated runtime setup for tests that inject analysis implementations."""
+"""Isolated project settings, model stand-ins and video inputs for tests."""
 
 import shutil
 from pathlib import Path
 
+import cv2
+import numpy as np
 from server.core.config import Settings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def write_test_video(path: Path, colors=(0,) * 6) -> Path:
+    """Write one 64×48 MJPEG frame per BGR color or gray level at 30 FPS."""
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
+    try:
+        if not writer.isOpened():
+            raise RuntimeError("OpenCV could not create the test video")
+        for color in colors:
+            writer.write(np.full((48, 64, 3), color, dtype=np.uint8))
+    finally:
+        writer.release()
+    return path
 
 
 def runtime_settings(root: Path, **options) -> Settings:

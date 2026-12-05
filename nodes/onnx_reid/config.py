@@ -14,6 +14,7 @@ class ReIDModelConfig(NodeConfig):
 
 class OnnxReIDConfig(NodeConfig):
     batch_size: int = Field(default=16, ge=1, json_schema_extra={"title_key": "nodes.onnx_reid.batch_size"})
+    torso_features: bool = Field(default=False, json_schema_extra={"title_key": "nodes.onnx_reid.torso_features"})
     minimum_crop_pixels: int = Field(default=64, ge=1, json_schema_extra={"title_key": "nodes.onnx_reid.minimum_crop_pixels"})
     minimum_crop_width: int = Field(default=4, ge=1, json_schema_extra={"title_key": "nodes.onnx_reid.minimum_crop_width"})
     minimum_crop_height: int = Field(default=8, ge=1, json_schema_extra={"title_key": "nodes.onnx_reid.minimum_crop_height"})

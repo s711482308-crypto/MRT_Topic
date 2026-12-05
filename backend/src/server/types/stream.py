@@ -37,6 +37,8 @@ class CameraChunk:
     timing_path: Path
     first_index: int
     frame_count: int
+    end_seconds: float
+    size_bytes: int
 
 
 @dataclass

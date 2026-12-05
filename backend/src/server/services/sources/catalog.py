@@ -97,6 +97,10 @@ class SourceStore:
                 raise SourceError("source_not_found", 404)
             return dict(self._sources[source_id])
 
+    def resolve(self, source_id: str) -> tuple[dict, Path | str | int]:
+        source = self.get(source_id)
+        return source, self.target(source)
+
     async def upload(self, upload, limit_bytes: int) -> dict:
         # Never use the client-supplied filename as a filesystem path.
         name = (upload.filename or "video").replace("\\", "/").split("/")[-1][:180]

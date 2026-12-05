@@ -16,6 +16,8 @@ from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.codecs.vpx import Vp8Encoder
 from aiortc.mediastreams import MediaStreamError
 from media_fixtures import AnalyzedRun, MetadataChannel, RunRegistry, rtp_timestamp
+from runtime_fixtures import write_test_video
+from server.core.config import PlaybackSettings
 from server.input.video import FileFrameReader
 from server.media.peers import PeerManager
 from server.media.video import BufferedVideoTrack
@@ -28,14 +30,7 @@ class ReplayTrackTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name) / "input.avi"
-        writer = cv2.VideoWriter(str(self.path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
-        self.assertTrue(writer.isOpened())
-        try:
-            for index in range(6):
-                writer.write(np.full((48, 64, 3), 30 + index * 20, dtype=np.uint8))
-        finally:
-            writer.release()
+        self.path = write_test_video(Path(self.directory.name) / "input.avi", range(30, 150, 20))
 
     def replay_run(self):
         run = AnalyzedRun()
@@ -56,9 +51,22 @@ class ReplayTrackTests(unittest.IsolatedAsyncioTestCase):
             objects=[], alert_level="normal", action=None, analysis_timestamp=(sequence - 1) / 30)
         return run
 
-    async def test_replay_decodes_every_original_frame_with_matching_metadata_and_codec_pts(self):
-        from aiortc.codecs.vpx import Vp8Encoder
+    async def test_empty_playback_ends_with_explicit_null_frame_identity(self):
+        run, channel = self.replay_run(), MetadataChannel()
+        run.metadata_for = lambda sequence: None
+        track = BufferedVideoTrack(run)
+        track.set_metadata_channel(channel)
+        try:
+            with self.assertRaises(MediaStreamError):
+                await track.prime()
+            self.assertEqual(channel.sent, [dict(type="playback-ended", run_id="test", sequence=None, pts=None)])
+            self.assertFalse(track.first_frame_sent.is_set())
+            self.assertFalse(track.final_frame_presented.is_set())
+        finally:
+            track.stop()
+            await track.wait_closed()
 
+    async def test_replay_decodes_every_original_frame_with_matching_metadata_and_codec_pts(self):
         run, channel = self.replay_run(), MetadataChannel()
         track = BufferedVideoTrack(run)
         track.set_metadata_channel(channel)
@@ -421,8 +429,8 @@ class CameraPlaybackTests(unittest.IsolatedAsyncioTestCase):
         capture = Capture()
         with tempfile.TemporaryDirectory() as temporary:
             settings = SimpleNamespace(
-                runtime_path=Path(temporary), input_queue_capacity=2, default_confidence=.35,
-                pipeline={"playback": {"segment_seconds": .1, "ready_segments": 2, "prebuffer_segments": 2}})
+                runtime_path=Path(temporary), input_queue_capacity=2, default_confidence=.35, camera_reserve_mb=1,
+                playback=PlaybackSettings(segment_seconds=.1, ready_segments=2, prebuffer_segments=2))
             manager = RunManager(settings, analyzer_factory=Analyzer,
                                  components=SimpleNamespace(required_assets=lambda: []))
             timestamps = iter(1_000_000_000 + round(index / 30 * 1e9) for index in range(12))

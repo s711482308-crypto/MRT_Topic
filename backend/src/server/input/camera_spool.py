@@ -105,7 +105,21 @@ class CameraSpoolProducer(threading.Thread):
             except (AttributeError, TypeError, ValueError):
                 fps = None
             max_frames = max(1, math.ceil((fps or 30) * self.chunk_seconds))
+            try:
+                self.directory.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                self.terminal_error = _write_error(exc)
+                return
             while not self.capture_stop_event.is_set() and not self.consumer_cancel_event.is_set():
+                try:
+                    if not self.store.has_capture_space():
+                        if not self.frame_count:
+                            self.terminal_error = "spool_low_space"
+                        self.stop_capture()
+                        break
+                except OSError as exc:
+                    self.terminal_error = _write_error(exc)
+                    break
                 try:
                     ok, frame = capture.read()
                 except Exception:

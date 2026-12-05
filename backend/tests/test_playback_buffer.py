@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from server.core.config import Settings
+from server.services.runs.manager import RunManager
 from server.services.runs.session import Run
 
 
@@ -123,3 +124,30 @@ class PlaybackConfigTests(unittest.TestCase):
             manifest["playback"].update(ready_segments=1, prebuffer_segments=1)
             path.write_text(json.dumps(manifest), encoding="utf-8")
             self.assertEqual(Settings(root=root).pipeline["playback"]["prebuffer_segments"], 1)
+
+    def test_effective_settings_are_applied_to_runs_and_follow_the_configuration_snapshot(self):
+        root = Path(__file__).resolve().parents[2]
+        settings = Settings(root=root)
+        manifest = dict(settings.pipeline)
+        manifest.pop("playback", None)
+        settings = settings.with_pipeline(manifest)
+        source = dict(id="source", kind="video", fps=10)
+        direct = Run(source, .35, 1)
+        manager = RunManager(settings, components=object())
+        defaults = manager._create_run(source, root / "input.avi", .35, 1)
+        self.assertEqual(defaults.segment_seconds, direct.segment_seconds)
+        self.assertEqual(defaults.timeline.max_ready_segments, direct.timeline.max_ready_segments)
+        self.assertEqual(defaults.timeline.metadata_limit_bytes, direct.timeline.metadata_limit_bytes)
+        self.assertEqual(defaults.snapshot()["playback_pacing"], direct.snapshot()["playback_pacing"])
+
+        changed = dict(manifest, playback=dict(segment_seconds=.5, ready_segments=1, prebuffer_segments=1,
+                                               metadata_limit_mb=7, pacing="adaptive"))
+        candidate = settings.with_pipeline(changed)
+        manager.replace_configuration(candidate, object())
+        configured = manager._create_run(source, root / "input.avi", .35, 1)
+        self.assertEqual(configured.segment_seconds, .5)
+        self.assertEqual(configured.timeline.segment_frames, 5)
+        self.assertEqual(configured.timeline.max_ready_segments, 1)
+        self.assertEqual(configured.timeline.metadata_limit_bytes, 7 * 1024 * 1024)
+        self.assertEqual(configured.snapshot()["playback_pacing"], "adaptive")
+        self.assertEqual(settings.playback.segment_seconds, direct.segment_seconds)

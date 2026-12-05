@@ -3,12 +3,14 @@
 import threading
 import unittest
 from concurrent.futures import Future
+from unittest.mock import patch
 
 import numpy as np
 from server.types.components import BaseDetector
 from server.types.contracts import Detection
 
-from nodes.yolo_detection.motion import MotionDetector
+from nodes.object_detection.motion import MotionDetector
+from nodes.object_detection.motion_geometry import MotionGeometry
 
 BOX = (40.0, 40.0, 100.0, 100.0)
 TEXTURE = np.random.default_rng(7).integers(40, 240, (60, 60, 3), dtype=np.uint8)
@@ -264,6 +266,19 @@ class MotionDetectorTests(unittest.TestCase):
         self.assertIsNone(motion._pending)
 
 class CompleteMotionDetectorTests(unittest.TestCase):
+    def test_fresh_detection_replaces_old_boxes_without_warping_them(self):
+        heavy = FixedDetector()
+        motion = MotionDetector(heavy, detection_stride=2, executor=ControlledExecutor(immediate=True))
+        self.addCleanup(motion.close)
+        with patch.object(MotionGeometry, "warp", autospec=True, side_effect=MotionGeometry.warp) as warp:
+            first = motion.detect_at(moving_frame(), 0)
+            propagated = motion.detect_at(moving_frame(1), 1 / 30)
+            refreshed = motion.detect_at(moving_frame(2), 2 / 30)
+        self.assertEqual(first, refreshed)
+        self.assertGreater(propagated[0].bbox[0], BOX[0] + 1)
+        self.assertEqual(heavy.calls, 2)
+        warp.assert_called_once()
+
     def test_default_mode_waits_and_executes_every_due_stride(self):
         entered, release, finished = (threading.Event() for _ in range(3))
 

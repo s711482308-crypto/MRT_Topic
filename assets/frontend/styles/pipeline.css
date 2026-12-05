@@ -16,6 +16,7 @@
 #mrt-app .pipeline-menu-actions .button{justify-content:flex-start;border-color:var(--transparent);background:var(--surface)}
 #mrt-app .pipeline-menu-actions .button:hover{background:var(--surface-subtle)}
 #mrt-app .pipeline-status{font-size:11px;color:var(--muted);flex-shrink:0}
+#mrt-app #pipeline-repair{min-height:0;overflow:auto}
 #mrt-app .pipeline-layout{display:grid;grid-template-columns:184px minmax(0,1fr) 300px;flex:1;min-height:0;min-width:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow:hidden}
 #mrt-app .pipeline-palette{padding:14px 10px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0}
 #mrt-app .pipeline-palette-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
@@ -84,6 +85,8 @@
 #mrt-app .pipeline-inspector-empty h2{font-size:14px}
 #mrt-app .pipeline-empty-glyph{font-size:28px;color:var(--muted);opacity:.5}
 #mrt-app .pipeline-field{display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:0}
+#mrt-app .pipeline-output{flex-direction:row;align-items:center;gap:8px}
+#mrt-app .pipeline-field.pipeline-output select{width:auto;max-width:65%;min-width:0}
 #mrt-app .pipeline-field-title{display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:20px}
 #mrt-app .pipeline-field-title strong{font-size:11px;font-weight:500;overflow-wrap:anywhere}
 #mrt-app .pipeline-field-help{font-size:10px;line-height:1.7;color:var(--muted);overflow-wrap:anywhere;white-space:pre-line}
@@ -147,7 +150,7 @@
 #mrt-app.workflow-open .monitor-panel{padding:0;width:100%}
 #mrt-app.workflow-open .video-card{border:0;border-radius:0;box-shadow:none}
 #mrt-app.workflow-open .video-toolbar{height:28px;padding:0 8px}
-#mrt-app.workflow-open .video-toolbar .media-message,#mrt-app.workflow-open .group-tile-footer{display:none}
+#mrt-app.workflow-open .group-tile-footer{display:none}
 #mrt-app.workflow-open #video-stage{height:118px;aspect-ratio:auto}
 #mrt-app.workflow-open .group-monitor{grid-template-columns:repeat(2,minmax(0,1fr));padding:0;gap:2px}
 #mrt-app.workflow-open .group-tile .video-stage{height:58px;aspect-ratio:auto}

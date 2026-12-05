@@ -186,7 +186,7 @@ class BufferedVideoTrack(MediaStreamTrack):
             self._final_frame = self._last_sequence, self.clock.pts
             self._metadata.send_control("playback-ended", sequence=self._last_sequence, pts=self.clock.pts)
         else:
-            self._metadata.send_control("playback-ended")
+            self._metadata.send_control("playback-ended", sequence=None, pts=None)
         self.stop()
 
     def acknowledge_final_frame(self, sequence, pts):

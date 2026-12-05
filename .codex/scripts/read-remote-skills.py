@@ -4,13 +4,13 @@ import argparse
 import base64
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import build_opener, HTTPRedirectHandler, Request
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class ReadError(Exception):
@@ -24,7 +24,9 @@ class NoRedirects(HTTPRedirectHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--path", help="Read a single file at the verified cloud commit")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--path", help="Read a single file at the verified cloud commit")
+    selection.add_argument("--list", action="store_true", help="List file paths and blob IDs at the verified commit")
     args = parser.parse_args()
     codex_directory = Path(__file__).resolve().parent.parent
     config = json.loads((codex_directory / "remote-skills.json").read_text(encoding="utf-8"))
@@ -93,6 +95,19 @@ def main():
     if args.path:
         content, _ = read_file(args.path)
         sys.stdout.buffer.write(content)
+    elif args.list:
+        tree = get_json("/repos/" + repository + "/git/trees/" + commit + "?recursive=1")
+        if tree.get("truncated") is not False:
+            raise ReadError("GitHub did not return the complete file tree")
+        print(json.dumps({
+            "repository": repo["full_name"],
+            "default_branch": repo["default_branch"],
+            "commit": commit,
+            "files": [
+                {"path": item["path"], "blob_sha": item["sha"]} for item in tree["tree"]
+                if item["type"] == "blob"
+            ],
+        }, ensure_ascii=False, indent=2))
     else:
         files = [read_file(path)[1] for path in ("README.md", "install.ps1")]
         print(json.dumps({

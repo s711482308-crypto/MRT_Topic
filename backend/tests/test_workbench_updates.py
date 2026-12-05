@@ -18,7 +18,7 @@ from test_pipeline import configuration
 
 
 def view():
-    return dict(status={"service": "MRT Server"}, sources=[], batch=None, run=None, pipeline_revision="saved")
+    return dict(status={"service": "MRT Server"}, sources=[], batch=None, pipeline_revision="saved")
 
 
 def run(identifier, frames=0, state="running"):
@@ -117,15 +117,12 @@ class WorkbenchStreamTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task, 1)
         self.assertEqual(socket.closed, 1008)
 
-    async def test_single_to_batch_clears_previous_run_and_control_changes_need_no_analyzed_frame(self):
+    async def test_batch_control_changes_need_no_analyzed_frame(self):
         state, socket = State(), Socket()
-        state.value["run"] = run("single")
+        state.value["batch"] = dict(id="batch", runs=[run("one"), run("two")])
         task = asyncio.create_task(send_workbench_updates(socket, state))
         try:
             await socket.wait_sent(1)
-            state.value.update(run=None, batch=dict(id="batch", runs=[run("one"), run("two")]))
-            await socket.wait_sent(2)
-            self.assertIsNone(socket.sent[-1]["run"])
             self.assertEqual(socket.sent[-1]["batch"]["id"], "batch")
             for field, value in (("playback_ready", True), ("playback_rate", .3),
                                  ("input", dict(width=640, height=480, fps=30)),
@@ -139,29 +136,29 @@ class WorkbenchStreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(message["runs"]), 1)
                 self.assertEqual(message["runs"][0][field], value)
                 self.assertEqual(message["runs"][0]["processed_frames"], 0)
-            state.value.update(batch=None, run=run("next"))
+            state.value["batch"] = None
             count = len(socket.sent)
             await socket.wait_sent(count + 1)
             self.assertIsNone(socket.sent[-1]["batch"])
-            self.assertEqual(socket.sent[-1]["run"]["id"], "next")
         finally:
             await socket.incoming.put(None)
             await asyncio.wait_for(task, 1)
 
     async def test_slow_viewer_retains_no_progress_queue_and_times_out_without_leaking_a_send(self):
         state, socket = State(), Socket()
-        state.value["run"] = run("one")
+        state.value["batch"] = dict(id="batch", runs=[run("one")])
         task = asyncio.create_task(send_workbench_updates(socket, state))
         try:
             await socket.wait_sent(1)
             socket.gate = asyncio.Event()
-            state.value["run"]["processed_frames"] = 1
+            state.value["batch"]["runs"][0]["processed_frames"] = 1
             await asyncio.wait_for(socket.sending.wait(), 1)
             for sequence in range(2, 1000):
-                state.value["run"]["processed_frames"] = sequence
+                state.value["batch"]["runs"][0]["processed_frames"] = sequence
             socket.gate.set()
             await socket.wait_sent(3)
-            self.assertEqual([value["run"]["processed_frames"] for value in socket.sent], [0, 1, 999])
+            self.assertEqual(socket.sent[0]["batch"]["runs"][0]["processed_frames"], 0)
+            self.assertEqual([value["runs"][0]["processed_frames"] for value in socket.sent[1:]], [1, 999])
             self.assertEqual(socket.maximum_inflight, 1)
         finally:
             socket.gate.set()
@@ -215,7 +212,7 @@ class WorkbenchSnapshotTests(unittest.TestCase):
                 self.assertEqual(initial["type"], "snapshot")
                 self.assertEqual(initial["sources"], [])
                 self.assertIsNone(initial["batch"])
-                self.assertIsNone(initial["run"])
+                self.assertNotIn("run", initial)
                 with patch("server.services.workbench.probe_camera"):
                     added = client.post("/api/sources/cameras", json=dict(name="Other viewer", device=0))
                 self.assertEqual(added.status_code, 201, added.text)

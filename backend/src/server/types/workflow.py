@@ -45,6 +45,7 @@ class PersonFeatures:
     vectors: dict[int, Any]
     model_signature: str
     state: str = "ready"
+    torso_vectors: dict[int, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

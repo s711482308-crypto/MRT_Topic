@@ -5,7 +5,6 @@ import json
 import os
 import tempfile
 import threading
-from copy import deepcopy
 from pathlib import Path
 
 from ..components.manager import ROOT_PORTS, ComponentManager
@@ -56,17 +55,14 @@ class PipelineService:
         except (OSError, ValueError, TypeError) as exc:
             raise ServiceError("pipeline_configuration_invalid", 422, str(exc)) from exc
 
-    def _candidate(self, configuration):
-        _encoded(configuration)
-        return self.settings.with_pipeline(deepcopy(configuration))
-
     def _validated(self, configuration):
         try:
-            candidate = self._candidate(configuration)
+            _encoded(configuration)
+            candidate = self.settings.with_pipeline(configuration)
             components = ComponentManager(candidate)
             components.catalog()
             return components.settings, components
-        except (ValueError, TypeError, KeyError, AttributeError, ImportError, SyntaxError, OSError) as exc:
+        except (ValueError, TypeError, KeyError, AttributeError, ImportError, SyntaxError, OSError, RuntimeError) as exc:
             raise ServiceError("pipeline_configuration_invalid", 422, str(exc)) from exc
 
     def registry(self) -> NodeRegistry:
@@ -74,22 +70,26 @@ class PipelineService:
         with self._lock:
             configuration = self._read()
             try:
-                return NodeRegistry(self._candidate(configuration))
-            except (ValueError, TypeError, KeyError, AttributeError, ImportError, SyntaxError, OSError) as exc:
+                return NodeRegistry(self.settings.with_pipeline(configuration))
+            except (ValueError, TypeError, KeyError, AttributeError, ImportError, SyntaxError, OSError, RuntimeError) as exc:
                 raise ServiceError("pipeline_configuration_invalid", 422, str(exc)) from exc
 
-    def snapshot(self) -> dict:
+    def snapshot(self, *, allow_unavailable_catalog=False) -> dict:
         with self._lock:
             configuration = self._read()
+            catalog = []
             try:
-                candidate = self._candidate(configuration)
+                candidate = self.settings.with_pipeline(configuration)
                 registry = NodeRegistry(candidate)
                 catalog = registry.catalog()
-            except (ValueError, TypeError, KeyError, AttributeError, ImportError, SyntaxError, OSError) as exc:
-                raise ServiceError("pipeline_configuration_invalid", 422, str(exc)) from exc
+                draft = normalize_configuration(candidate.pipeline, registry.providers)
+            except (ValueError, TypeError, KeyError, AttributeError, ImportError, SyntaxError, OSError, RuntimeError) as exc:
+                if not allow_unavailable_catalog:
+                    raise ServiceError("pipeline_configuration_invalid", 422, str(exc)) from exc
+                draft = configuration
             # A refreshed collection may remove a kind used by the saved graph.
             # Return that graph for repair; only apply compiles and admits it.
-            return dict(configuration=normalize_configuration(candidate.pipeline, registry.providers), catalog=catalog,
+            return dict(configuration=draft, catalog=catalog,
                         root_ports=[dict(name=name, type=kind.__name__) for name, kind in ROOT_PORTS.items()],
                         revision=_revision(configuration))
 

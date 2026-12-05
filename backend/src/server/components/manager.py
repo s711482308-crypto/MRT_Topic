@@ -10,6 +10,7 @@ from ..types.workflow import (
     CompiledNode,
     FrameAnalysis,
     FrameInput,
+    PortConnection,
     WorkflowDefinition,
 )
 from .runtime import WorkflowJob
@@ -48,6 +49,14 @@ class ComponentManager:
         final_type = self._output_type(endpoint)
         if not issubclass(final_type, FrameAnalysis):
             raise ValueError("Workflow outputs.analysis must produce FrameAnalysis with source identity")
+        self.active_order = self.order_for_output(endpoint)
+        self.status_metadata()
+
+    def order_for_output(self, endpoint: PortConnection) -> tuple[str, ...]:
+        """Resolve the frame-dependent portion of the compiled graph for one output."""
+        self._output_type(endpoint)
+        if endpoint.node_id is None:
+            raise ValueError("Workflow output must select a node output")
         active = set()
 
         def ancestors(identifier):
@@ -59,8 +68,10 @@ class ComponentManager:
                     ancestors(connection.node_id)
 
         ancestors(endpoint.node_id)
-        self.active_order = tuple(identifier for identifier in self.order if identifier in active)
-        self.status_metadata()
+        if not any(edge.node_id is None and ROOT_PORTS[edge.port] is FrameInput
+                   for node_id in active for edge in self.nodes[node_id].connections.values()):
+            raise ValueError("Workflow output must depend on the frame source")
+        return tuple(identifier for identifier in self.order if identifier in active)
 
     def _output_type(self, connection):
         if connection.node_id is None:
@@ -108,9 +119,11 @@ class ComponentManager:
     def catalog(self):
         return self.registry.catalog()
 
-    def node_context(self, provider, confidence=None, frame_stride=2):
+    def node_context(self, provider, confidence=None, frame_stride=2, *, source_count: int | None = None,
+                     source_progress=None):
         return NodeContext(self.settings, confidence, frame_stride,
-                           resource_root=self.registry.resource_root(provider.kind))
+                           resource_root=self.registry.resource_root(provider.kind), source_count=source_count,
+                           source_progress=source_progress)
 
     def required_assets(self):
         return [self.node_context(self.nodes[identifier].provider).asset_path(config_value(self.nodes[identifier].config, field))
@@ -121,18 +134,19 @@ class ComponentManager:
         if not isinstance(labels, list) or any(not isinstance(label, str) for label in labels):
             raise ValueError("metadata.classes must contain strings")
         active = [self.nodes[identifier] for identifier in self.active_order]
-        capabilities = {capability for node in active for capability in node.provider.capabilities}
+        capabilities = {capability for node in active for capability in node.provider.capabilities_for(node.config)}
         assets = self.required_assets()
         return dict(providers={node.id: f"{node.provider.__module__}:{node.provider.__name__}" for node in active},
                     labels=list(dict.fromkeys(labels)), capabilities=capabilities,
                     model_name=assets[0].name if assets else self.definition.outputs["analysis"].node_id,
                     model_available=all(path.is_file() for path in assets))
 
-    def create_job(self):
-        return WorkflowJob(self)
+    def create_job(self, *, source_count: int | None = None, source_ids=None,
+                   output: PortConnection | None = None):
+        return WorkflowJob(self, source_count=source_count, source_ids=source_ids, output=output)
 
     def create_analyzer(self, confidence: float, frame_stride: int = 2):
-        job = self.create_job()
+        job = self.create_job(source_count=1)
         try:
             return job.create_analyzer(confidence, frame_stride, owns_job=True)
         except Exception:

@@ -1,9 +1,10 @@
 """Source-local tracking produces typed person tracks for downstream nodes."""
 
-from server.nodes import DetectionBatch, FunctionNode, PersonTracks
+from server.nodes import DetectionBatch, FunctionNode
 
 from .config import TrackingConfig
 from .iou import IoUTracker, track_people
+from .types import GeometricTracks
 
 
 class IoUTrackingNode(FunctionNode):
@@ -19,5 +20,5 @@ class IoUTrackingNode(FunctionNode):
         super().__init__(config, context)
         self.tracker = IoUTracker(config.minimum_iou, config.max_absence_seconds)
 
-    def detect(self, detections: DetectionBatch) -> PersonTracks:
+    def detect(self, detections: DetectionBatch) -> GeometricTracks:
         return track_people(detections, self.config, self.tracker)

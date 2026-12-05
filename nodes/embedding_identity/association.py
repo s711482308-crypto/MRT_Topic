@@ -40,7 +40,8 @@ class EmbeddingIdentityAssociation:
             self.prepare()
             if features.state == "ready":
                 persons = self.matcher.match(result.persons, features.vectors, frame.source_id,
-                                             frame.observed_at, features.model_signature)
+                                             frame.observed_at, features.model_signature,
+                                             torso_embeddings=features.torso_vectors)
             else:
                 persons = deepcopy(result.persons)
                 for person in persons:

@@ -1,6 +1,6 @@
 import { api, ApiError } from "../shared/http/api";
 import { isPlaybackReady, isRunActive } from "../shared/status";
-import type { AnalysisBatch, Run, ServiceStatus, WorkbenchMessage } from "../shared/types/api";
+import type { AnalysisBatch, ServiceStatus, WorkbenchMessage } from "../shared/types/api";
 import type { SourceController } from "../features/sources/domain/types";
 import { WorkbenchUpdates } from "./workbench-updates";
 
@@ -11,14 +11,14 @@ interface AnalysisCallbacks {
 
 /** Own commands and authoritative pushed state; media has an independent lifetime. */
 export function createAnalysisController(sources: SourceController, callbacks: AnalysisCallbacks) {
-  let run: Run | null = null, batch: AnalysisBatch | null = null;
+  let batch: AnalysisBatch | null = null;
   let status: ServiceStatus | null = null;
   let connected = false, pending = false, suspended = false;
   let stoppingBatchId: string | null = null;
   let notification = "", generation = 0;
   let initialSelection = true;
   let syncRequest: string | null = null;
-  const active = (): boolean => batch ? batch.runs.some(isRunActive) : isRunActive(run);
+  const active = (): boolean => batch?.runs.some(isRunActive) ?? false;
   const batchStopRequested = (): boolean => !!batch && (stoppingBatchId === batch.id
     || batch.runs.some((entry) => entry.playback_cancelled === true));
   const changed = (): void => { if (!suspended) callbacks.changed(); };
@@ -33,14 +33,13 @@ export function createAnalysisController(sources: SourceController, callbacks: A
     if (message.type === "snapshot") { syncRequest = null; stoppingBatchId = null; }
     if ("sources" in message && message.sources) sources.applySources(message.sources);
     if ("status" in message && message.status) status = message.status;
-    if ("batch" in message) { batch = message.batch ?? null; if (batch) run = null; }
-    if ("run" in message) run = batch ? null : message.run ?? null;
+    if ("batch" in message) batch = message.batch ?? null;
     if (message.type === "update" && message.runs && batch) {
       const next = new Map(message.runs.map((entry) => [entry.id, entry]));
       batch = { ...batch, runs: batch.runs.map((entry) => next.get(entry.id) ?? entry) };
     }
     if (initialSelection) {
-      const restored = batch ? batch.runs.map((entry) => entry.source_id) : run ? [run.source_id] : [];
+      const restored = batch?.runs.map((entry) => entry.source_id) ?? [];
       if (restored.length) { sources.select(restored[0], false); sources.setCheckedSources(restored); }
       initialSelection = false;
     }
@@ -65,7 +64,7 @@ export function createAnalysisController(sources: SourceController, callbacks: A
         body: JSON.stringify({ source_ids: sources.state.checkedSourceIds }),
       });
       if (suspended || observed !== generation) return;
-      batch = next; run = null; stoppingBatchId = null;
+      batch = next; stoppingBatchId = null;
       if (!next.runs.some((entry) => entry.source_id === sources.selectedId)) sources.select(next.runs[0].source_id, false);
     } catch (error) { if (!suspended && observed === generation) showError(error); }
     finally {
@@ -73,18 +72,12 @@ export function createAnalysisController(sources: SourceController, callbacks: A
     }
   }
   async function stop(): Promise<void> {
-    const batchPlaying = batch?.runs.some((entry) => isPlaybackReady(entry) && !entry.playback_cancelled);
-    if ((!active() && !batchPlaying) || pending) return;
-    pending = true; stoppingBatchId = batch?.id ?? null; notification = ""; changed();
+    if (!batch || (!active() && !batch.runs.some(isPlaybackReady)) || pending) return;
+    pending = true; stoppingBatchId = batch.id; notification = ""; changed();
     const observed = generation;
     try {
-      if (batch) {
-        const next = await api<AnalysisBatch>("/api/runs/batch/stop", { method: "POST" });
-        if (!suspended && observed === generation) batch = next;
-      } else if (run) {
-        const next = await api<Run>(`/api/runs/${encodeURIComponent(run.id)}/stop`, { method: "POST" });
-        if (!suspended && observed === generation) run = next;
-      }
+      const next = await api<AnalysisBatch>("/api/runs/batch/stop", { method: "POST" });
+      if (!suspended && observed === generation) batch = next;
     } catch (error) { if (!suspended && observed === generation) showError(error); }
     finally {
       if (!suspended && observed === generation) { pending = false; synchronize(); changed(); }
@@ -96,14 +89,9 @@ export function createAnalysisController(sources: SourceController, callbacks: A
   return {
     start, stop, showError, suspend,
     connect(): void { if (!suspended) updates.connect(); },
-    get state() { return { run, batch, status, connected, pending, suspended, notification, active: active(), batchStopRequested: batchStopRequested() }; },
+    get state() { return { batch, status, connected, pending, suspended, notification, active: active(), batchStopRequested: batchStopRequested() }; },
     clearError(): void { notification = ""; },
     resync: synchronize,
-    removed(id: string): void {
-      if (run?.source_id === id) run = null;
-      if (batch?.runs.some((entry) => entry.source_id === id)) batch = null;
-      synchronize();
-    },
     resume(): void { if (suspended) { suspended = false; generation++; updates.connect(); } },
   };
 }

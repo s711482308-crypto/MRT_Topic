@@ -2,12 +2,11 @@
 
 改啟停、scope、同步或保留條件時讀取；入口型別見 [runs API](../../../../backend/src/server/api/runs.py) 與 [requests](../../../../backend/src/server/types/requests.py)。
 
-## 分析批次與相容入口
+## 分析批次
 
-- 工作台用 `POST /api/runs/batch` 啟動勾選 ID，`GET /api/runs/batch/current` 同步，`POST /api/runs/batch/stop` 取消。可混合影片／鏡頭，無舊 group 數量／同類型／multicamera 能力限制。
+- 一或多個來源都透過 `POST /api/runs/batch` 啟動，`GET /api/runs/batch/current` 查詢，`POST /api/runs/batch/stop` 取消。批次可混合影片／鏡頭。單路 WebRTC signaling 用 `POST /api/runs/{run_id}/offer`。
 - 批次取消停止後續分析、播放及鏡頭擷取，不消化 backlog；終態仍等已開始而不可中斷的 prepare／推論／native read 與清理完成。
 - 每路標記 `playback_cancelled`、`playback_ready=false`，含分析已完成但未播完者；完成分析狀態不倒退。拒絕新 offer／prime／影格，關閉既有 peer，client 不可重連取消工作。
-- 相容單來源／group stop 對鏡頭保留 finish：停止擷取後分析並播放收到的尾段；影片仍取消。舊 group 的來源限制仍有效，不能套到 batch。
 
 ## 工作與狀態擁有權
 
@@ -18,9 +17,9 @@
 
 ## 擷取、分析與呈現
 
-- 影片用有界佇列；鏡頭獨立保存原始片段／時間索引，分析依序讀。消費不足形成正常背壓；模式與時鐘限制見 [播放](playback.md)。
+- 影片按 FIFO 分析，預設 `input.queue_capacity=1`，另可有一幀已解碼等待入列。佇列滿時解碼器等待，完整模式保留所有影格。鏡頭獨立保存原始片段／時間索引，分析依序讀。模式與時鐘限制見 [播放](playback.md)。
 - 首幀 ACK 前只保留 primed 首幀，不預取；ACK 後按實際保留起點註冊讀取者，僅有完整 metadata 才有界預取。傳輸交出影格才推進消費游標，預取不算已用完。
-- 原生播完的 `playback-ended` 帶最後 `sequence/pts`；client 等精確 metadata 與有效 RTP 呈現回呼都匹配，更新畫面後回 `final-frame-presented`，才關播放。不以固定延遲替代；有界逾時／取消仍清理。舊 server 無尾幀標記保留原短暫相容收尾。
+- `playback-ended` 帶最後 `sequence/pts`；client 配對精確 metadata 與 RTP 呈現後回 `final-frame-presented`，才關播放。未送出影格時兩欄皆為 `null`，client 直接結束。有界逾時／取消仍清理。
 - 清理中的 peer 工作仍由管理器持有；重複釋放共用同一 cleanup，shutdown 等 decoder／peer 完成再釋放來源租用。
 
 ## 控制狀態與同步
@@ -30,6 +29,8 @@
 - server 觀察者只保留有界最新快照，慢端合併進度；逐幀視訊／metadata 不合併。revision 同 GET／PUT，檔案變動才重算；前端可見且無草稿才載入新版本，隱藏延後。
 
 ## 資料保存與清理
+
+- 鏡頭每幀擷取前檢查磁碟預留空間，`input.camera_reserve_mb` 預設 512 MiB。達門檻時封存最後一段並停止新擷取，工作快照 `camera_storage` 回報待分析秒數、已封存容量與擷取時可用空間。
 
 | 資料 | 規則 |
 | --- | --- |

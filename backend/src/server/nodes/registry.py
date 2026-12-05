@@ -114,7 +114,7 @@ class NodeRegistry:
 
     def catalog(self):
         all_types = {kind for provider in self.providers.values() for kind in provider.named_outputs().values()}
-        from ..types.workflow import FrameInput
+        from ..types.workflow import FrameAnalysis, FrameInput
         all_types.add(FrameInput)
         result = []
         for kind, provider in self.providers.items():
@@ -129,7 +129,7 @@ class NodeRegistry:
                                category=provider.category, category_key=provider.category_key,
                                locales=deepcopy(self._packages[kind].locales), scope=provider.scope,
                                input_ports=inputs,
-                               output_ports=[dict(name=name, type=kind.__name__)
+                               output_ports=[dict(name=name, type=kind.__name__, is_analysis=issubclass(kind, FrameAnalysis))
                                              for name, kind in provider.named_outputs().items()],
                                config_schema=provider.config_type.model_json_schema(by_alias=True),
                                default_config=provider.default_config(), capabilities=list(provider.capabilities)))

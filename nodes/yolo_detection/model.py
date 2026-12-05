@@ -7,16 +7,18 @@ from threading import RLock
 from server.nodes import DetectionModel
 from server.types.contracts import Detection
 from server.utils.geometry import area
+from server.utils.torch_runtime import pytorch_predictor_setup
 
 
 class YoloModel(DetectionModel):
-    def __init__(self, path, image_size=640, device="cpu", torch_threads=4, model_factory=None):
+    def __init__(self, path, image_size=640, device="cpu", model_factory=None):
         self.model_path = Path(path)
-        self.image_size, self.device, self.torch_threads = image_size, device, torch_threads
+        self.image_size, self.device = image_size, device
         self._factory = model_factory
         self._model = None
         self._closed = False
         self._prepared = False
+        self._predictor_initialized = False
         self._lock = RLock()
 
     def _load(self):
@@ -43,6 +45,21 @@ class YoloModel(DetectionModel):
                 self._prepared = True
 
     def predict(self, frame, *, confidence, labels):
+        results = self._predict_frames(frame, confidence=confidence, labels=labels)
+        return results[0] if results else []
+
+    def predict_batch(self, frames, *, confidence, labels):
+        """Batch same-size images for PyTorch and retain single-image ONNX support."""
+        if not frames:
+            return []
+        if self.model_path.suffix.lower() != ".pt" or self._factory is not None:
+            return super().predict_batch(frames, confidence=confidence, labels=labels)
+        results = self._predict_frames(list(frames), confidence=confidence, labels=labels)
+        if len(results) != len(frames):
+            raise ValueError("YOLO returned a different batch size")
+        return results
+
+    def _predict_frames(self, source, *, confidence, labels):
         with self._lock:
             model = self._load()
             names = model.names
@@ -53,15 +70,23 @@ class YoloModel(DetectionModel):
                 missing = requested.difference(available.values())
                 if missing:
                     raise ValueError("Configured YOLO labels are not supported by the model: " + ", ".join(sorted(missing)))
-            predictions = model.predict(source=frame, conf=confidence, imgsz=self.image_size, device=self.device,
+            options = dict(source=source, conf=confidence, imgsz=self.image_size, device=self.device,
                 classes=None if requested is None else [index for index, label in available.items() if label in requested],
                 verbose=False, save=False, save_txt=False, save_crop=False, show=False)
-            if self._factory is None:
-                import torch
-                if torch.get_num_threads() != self.torch_threads:
-                    torch.set_num_threads(self.torch_threads)
-            values = decode_predictions(predictions[0]) if predictions else []
-            return values if requested is None else [value for value in values if value.label in requested]
+            predictions = self._predict(model, options)
+            decoded = [decode_predictions(prediction) for prediction in (predictions or ())]
+            return (decoded if requested is None else
+                    [[value for value in frame if value.label in requested] for frame in decoded])
+
+    def _predict(self, model, options):
+        if self._factory is not None or self._predictor_initialized:
+            return model.predict(**options)
+
+        # Ultralytics can change the process-wide thread pool on its first prediction.
+        with pytorch_predictor_setup():
+            predictions = model.predict(**options)
+        self._predictor_initialized = True
+        return predictions
 
     def close(self):
         with self._lock:

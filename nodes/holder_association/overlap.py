@@ -28,15 +28,21 @@ class OverlapAssociator(BaseAssociator):
         """Prefer highest object coverage, breaking equal overlap by center distance."""
         holders: list[int | None] = []
         for item in objects:
+            object_area = area(item.bbox)
+            if not object_area:
+                holders.append(None)
+                continue
             object_center = ((item.bbox[0] + item.bbox[2]) / 2,
                              (item.bbox[1] + item.bbox[3]) / 2)
-            candidates = []
+            best: tuple[float, float, int] | None = None
             for person in persons:
                 box = person["bbox"]
-                score = overlap(item.bbox, box)
+                score = intersection(item.bbox, box) / object_area
                 if score >= self.minimum_overlap and score > 0:
                     distance = ((object_center[0] - (box[0] + box[2]) / 2) ** 2
                                 + (object_center[1] - (box[1] + box[3]) / 2) ** 2)
-                    candidates.append((score, -distance, person["id"]))
-            holders.append(max(candidates)[2] if candidates else None)
+                    candidate = (score, -distance, person["id"])
+                    if best is None or candidate > best:
+                        best = candidate
+            holders.append(best[2] if best else None)
         return holders

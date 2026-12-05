@@ -1,0 +1,16 @@
+{
+  "zh-TW": {
+    "nodes.rtmdet_person.title": "RTMDet 人物模型",
+    "nodes.rtmdet_person.category": "模型",
+    "nodes.rtmdet_person.path": "模型檔案",
+    "nodes.rtmdet_person.device": "運算裝置",
+    "nodes.rtmdet_person.intra_op_threads": "推論執行緒數"
+  },
+  "en": {
+    "nodes.rtmdet_person.title": "RTMDet person model",
+    "nodes.rtmdet_person.category": "Model",
+    "nodes.rtmdet_person.path": "Model file",
+    "nodes.rtmdet_person.device": "Device",
+    "nodes.rtmdet_person.intra_op_threads": "Inference threads"
+  }
+}

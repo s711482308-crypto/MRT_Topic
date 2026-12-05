@@ -36,9 +36,9 @@ EmbeddingIdentityNode = PROVIDERS["embedding_identity"]
 EmbeddingIdentityConfig = EmbeddingIdentityNode.config_type
 
 
-def context():
+def context(*, source_count=None):
     settings = SimpleNamespace(default_confidence=.35, device="cpu", root=ROOT)
-    return NodeContext(settings, resource_root=ROOT / "nodes" / "onnx_reid" / "resources")
+    return NodeContext(settings, resource_root=ROOT / "nodes" / "onnx_reid" / "resources", source_count=source_count)
 
 
 def observation(source="camera-a", timestamp=1, *, capture_timestamp=100, marked=False):
@@ -86,13 +86,34 @@ class ReIDNodeTests(unittest.TestCase):
             constructor.assert_called_once()
             self.assertEqual(constructor.call_args.kwargs["batch_size"], 4)
             self.assertIs(constructor.call_args.args[0], model)
-            encoder.encode_tracks.assert_called_once_with(tracks)
+            encoder.encode_tracks.assert_called_once_with(tracks, include_torso=True)
             self.assertIs(output, expected)
             node.close()
             encoder.close.assert_called_once()
             model.close.assert_not_called()
             with self.assertRaisesRegex(RuntimeError, "closed"):
                 node.execute({"tracks": PersonTracks(analysis.frame, []), "model": model})
+
+    def test_torso_inference_is_elided_only_for_a_known_single_source_job(self):
+        analysis, _ = observation()
+        tracks = PersonTracks(analysis.frame, analysis.result.persons)
+        vector = np.asarray([1., 0.], dtype=np.float32)
+        signatures = set()
+        for source_count, expected_calls in ((1, 1), (2, 2), (None, 2)):
+            with self.subTest(source_count=source_count):
+                model = Mock(spec=EmbeddingModel)
+                model.model_signature = "weight-and-preprocess-hash"
+                model.status.return_value = {"state": "ready"}
+                model.encode_crops.return_value = [vector]
+                node = OnnxReIDNode(OnnxReIDConfig(torso_features=True), context(source_count=source_count))
+                self.addCleanup(node.close)
+                features = node.execute({"tracks": tracks, "model": model})["features"]
+                self.assertIs(features.frame, tracks.frame)
+                self.assertIs(features.vectors[1], vector)
+                self.assertEqual(bool(features.torso_vectors), source_count != 1)
+                self.assertEqual(model.encode_crops.call_count, expected_calls)
+                signatures.add(features.model_signature)
+        self.assertEqual(len(signatures), 1)
 
     def test_real_reid_node_uses_shipped_model_and_invalid_crop_is_unavailable(self):
         analysis, _ = observation()

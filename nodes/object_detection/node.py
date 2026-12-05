@@ -8,20 +8,22 @@ from server.nodes import (
     ModelWorker,
 )
 
-from .compat import normalize_legacy
-from .config import YoloConfig
+from .config import ObjectDetectionConfig
 from .detector import create_detector, detect_frame
 
 
-class YoloDetectionNode(FunctionNode):
-    kind = "yolo_detection"
-    title_key = "nodes.yolo_detection.title"
-    category_key = "nodes.yolo_detection.category"
+class ObjectDetectionNode(FunctionNode):
+    kind = "object_detection"
+    title_key = "nodes.object_detection.title"
+    category_key = "nodes.object_detection.category"
     category = "detection"
-    config_type = YoloConfig
+    config_type = ObjectDetectionConfig
     output_port = "detections"
     capabilities = ("person_detection",)
-    normalize_spec = staticmethod(normalize_legacy)
+
+    @classmethod
+    def capabilities_for(cls, config: ObjectDetectionConfig) -> tuple[str, ...]:
+        return cls.capabilities if "person" in config.labels else ()
 
     def __init__(self, config, context):
         super().__init__(config, context)

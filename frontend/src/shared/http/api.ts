@@ -1,4 +1,6 @@
-import type { ApiOptions } from "../types/http";
+interface ApiOptions extends RequestInit {
+  timeoutMs?: number;
+}
 
 export class ApiError extends Error {
   constructor(public readonly code: string, public readonly status = 0, public readonly detail?: string) {
@@ -7,25 +9,27 @@ export class ApiError extends Error {
   }
 }
 
-function errorDetail(payload: unknown): string | undefined {
-  if (!payload || typeof payload !== "object") return undefined;
-  const root = payload as Record<string, unknown>;
-  const value = root.error ?? root.detail ?? root;
-  return value && typeof value === "object" && "detail" in value && typeof value.detail === "string" ? value.detail : undefined;
-}
-
-function errorCode(payload: unknown): string {
-  if (!payload || typeof payload !== "object") return "request";
-  const root = payload as Record<string, unknown>;
-  const detail = root.error ?? root.detail ?? root;
-  if (detail && typeof detail === "object" && "code" in detail) return String(detail.code);
-  if (typeof root.code === "string") return root.code;
-  return "request";
-}
-
 function responseError(payload: unknown, status: number): ApiError {
-  const code = errorCode(payload);
-  return new ApiError(status === 422 && code === "request" ? "invalid_settings" : code, status, errorDetail(payload));
+  const root = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+  const value = root.error ?? root.detail ?? root;
+  const error = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const code = "code" in error ? String(error.code) : typeof root.code === "string" ? root.code : "request";
+  const detail = typeof error.detail === "string" ? error.detail : typeof value === "string" ? value : undefined;
+  if (status === 422 && code === "request") {
+    return new ApiError("validation", status, detail ?? validationDetail(value));
+  }
+  return new ApiError(code, status, detail);
+}
+
+function validationDetail(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const messages = value.flatMap((entry: unknown) => {
+    if (!entry || typeof entry !== "object" || !("msg" in entry) || typeof entry.msg !== "string") return [];
+    const path = "loc" in entry && Array.isArray(entry.loc)
+      ? entry.loc.filter((part) => typeof part === "string" || typeof part === "number").join(".") : "";
+    return [path ? `${path}: ${entry.msg}` : entry.msg];
+  });
+  return messages.join(" · ") || undefined;
 }
 
 export async function api<T>(url: string, options: ApiOptions = {}): Promise<T> {

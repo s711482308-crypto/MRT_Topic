@@ -1,17 +1,17 @@
 import type { I18n } from "../../../shared/localization/i18n";
 import type { SourceContext, SourceController } from "../domain/types";
-import { textElement } from "../../../shared/dom";
+import { elementsById, setText, textElement } from "../../../shared/dom";
 import { buttonMarkup, iconButton, textFieldMarkup } from "../../../shared/presentation/controls";
 import { emptyMessage, panelHeadingMarkup } from "../../../shared/presentation/panels";
 import { videoTime } from "../../../shared/format";
 
 export const sourcePanelMarkup = String.raw`<aside class="source-panel" aria-labelledby="source-heading">
         ${panelHeadingMarkup("source-heading", "sources", "source-count")}
-        <div class="source-actions"><label class="upload-zone" id="upload-zone" for="upload"><span class="upload-icon" aria-hidden="true">＋</span><strong data-i18n="uploadVideo"></strong><span class="sr-only" data-i18n="dropVideo"></span><small class="sr-only" data-i18n="formats"></small><input id="upload" type="file" accept=".mp4,.avi,.mov,.mkv,.webm,.m4v,video/*"></label>
+        <div class="source-actions"><label class="upload-zone" id="upload-zone" for="upload"><span class="upload-icon" aria-hidden="true">＋</span><strong data-i18n="uploadVideo"></strong><span class="sr-only" data-i18n="dropVideo"></span><small id="upload-formats" class="sr-only"></small><input id="upload" type="file"></label>
         <details class="source-form" id="camera-details"><summary><span data-i18n="addCamera"></span><small id="camera-status" role="status" hidden></small></summary><form id="camera-form">
           ${textFieldMarkup({ id: "camera-name", labelKey: "cameraName", required: true, maxLength: 80 })}
           ${textFieldMarkup({ id: "camera-device", labelKey: "cameraDevice", placeholderKey: "cameraDevicePlaceholder", required: true })}
-          ${buttonMarkup({ id: "camera-submit", labelKey: "connectCamera", icon: "+" })}
+          ${buttonMarkup({ id: "camera-submit", labelKey: "addCamera", icon: "+" })}
           <p id="camera-error" class="camera-error" role="alert" hidden></p>
         </form></details></div><div id="upload-status" class="upload-status" role="status" hidden></div>
         <div id="sources" class="source-list"></div>
@@ -21,20 +21,20 @@ export const sourcePanelMarkup = String.raw`<aside class="source-panel" aria-lab
 
 
 export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: SourceController) {
-  const element = <T extends HTMLElement = HTMLElement>(id: string): T => root.querySelector<T>(`#${id}`)!;
-  const text = (id: string, value: string | number): void => {
-    const target = element(id), next = String(value);
-    if (target.textContent !== next) target.textContent = next;
-  };
+  const element = elementsById(root);
+  const text = (id: string, value: string | number): void => setText(element(id), String(value));
   const t = (key: string, values?: Record<string, string | number>): string => i18n.t(key, values);
   const input = element<HTMLInputElement>("upload");
   let sourcesKey = "";
-  let context: SourceContext = { activeSourceId: null, runActive: false, maxUploadMb: 1024 };
+  let context: SourceContext = { activeSourceIds: [], playingSourceIds: [], selectionLocked: false, maxUploadMb: 1024, videoExtensions: [] };
 
   function render(): void {
     const { uploading, uploadProgress } = controller.state;
+    const videoFormats = context.videoExtensions.map((extension) => extension.slice(1).toUpperCase()).join(" · ");
     element("upload-zone").classList.toggle("busy", uploading);
-    element("upload-zone").title = `${t("dropVideo")} · ${t("formats")}`;
+    element("upload-zone").title = videoFormats ? `${t("dropVideo")} · ${videoFormats}` : t("dropVideo");
+    input.accept = context.videoExtensions.join(",");
+    text("upload-formats", videoFormats);
     input.disabled = uploading;
     element("upload-status").hidden = !uploading;
     text("upload-status", t(uploadProgress >= 100 ? "uploadValidating" : "uploading", { progress: uploadProgress }));
@@ -45,7 +45,8 @@ export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: Sou
     text("camera-status", controller.state.addingCamera ? t("checkingCamera") : "");
     const cameraError = controller.state.cameraError;
     element("camera-error").hidden = !cameraError;
-    text("camera-error", cameraError ? t(i18n.has(`error_${cameraError}`) ? `error_${cameraError}` : "error_request") : "");
+    const cameraErrorKey = cameraError === "validation" ? "cameraRequestValidation" : `error_${cameraError}`;
+    text("camera-error", cameraError ? t(i18n.has(cameraErrorKey) ? cameraErrorKey : "error_request") : "");
     element<HTMLInputElement>("camera-device").setAttribute("aria-invalid", String(!!cameraError));
     if (cameraError) element<HTMLDetailsElement>("camera-details").open = true;
     text("selection-count", t("sourceSelectionCount", { count: controller.state.checkedSourceIds.length }));
@@ -63,7 +64,6 @@ export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: Sou
     for (const source of sources) {
       const item = textElement("div", `source-item${source.id === selectedId ? " selected" : ""}`);
       item.classList.toggle("source-checked", checkedSourceIds.includes(source.id));
-      item.classList.add("with-source-selection");
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.checked = checkedSourceIds.includes(source.id);
@@ -85,8 +85,8 @@ export function createSourcePanel(root: HTMLElement, i18n: I18n, controller: Sou
       });
       const details = textElement("span", "source-meta");
       details.append(textElement("small", "", metadata));
-      const active = context.activeSourceIds?.includes(source.id) ?? (context.runActive && context.activeSourceId === source.id);
-      const playing = context.playingSourceIds?.includes(source.id) ?? (context.playing && context.activeSourceId === source.id);
+      const active = context.activeSourceIds.includes(source.id);
+      const playing = context.playingSourceIds.includes(source.id);
       if (active || playing) details.append(textElement("small", "active-indicator", t(playing ? "playing" : "state_running")));
       copy.append(title, details);
       select.append(glyph, copy);

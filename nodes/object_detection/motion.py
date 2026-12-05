@@ -1,4 +1,4 @@
-"""Run heavy detection asynchronously and align its boxes to each current frame."""
+"""Schedule model detection and align its boxes to each current frame."""
 
 from __future__ import annotations
 
@@ -98,27 +98,41 @@ class MotionDetector(BaseDetector):
         self._history.append(current)
         while self._history and timestamp - self._history[0].timestamp > self.history_seconds:
             self._history.popleft()
-        if previous is not None:
-            self._boxes = self._geometry.warp(self._boxes, previous.gray, gray)
-        self._boxes = [box for box in self._boxes if timestamp - box.detected_at <= self.max_detection_age]
-        self._drain(current)
-        if (self._epoch_frames - 1) % self.detection_stride == 0:
-            self._pending = DetectionJob(current, frame)
-        if self._future is None and self._pending is not None:
-            job, self._pending = self._pending, None
-            if self._started is None:
-                self._started = time.perf_counter()
-            self._future = self._executor.submit(self._infer, job)
-        self._drain(current, wait=self.execution_mode == "complete")
+        detection_due = (self._epoch_frames - 1) % self.detection_stride == 0
+        complete = self.execution_mode == "complete"
+        # A completed detection for this frame replaces all propagated boxes.
+        refresh = complete and detection_due
+        if not refresh:
+            self._propagate(previous, current)
+        try:
+            self._drain(current)
+            if detection_due:
+                self._pending = DetectionJob(current, frame)
+            if self._future is None and self._pending is not None:
+                job, self._pending = self._pending, None
+                if self._started is None:
+                    self._started = time.perf_counter()
+                self._future = self._executor.submit(self._infer, job)
+            self._drain(current, wait=complete)
+        except Exception:
+            if refresh:
+                self._propagate(previous, current)
+            raise
         height, width = shape
         scale_x, scale_y = width / gray.shape[1], height / gray.shape[0]
         return [Detection(box.label, (box.bbox[0] * scale_x, box.bbox[1] * scale_y,
-                                      box.bbox[2] * scale_x, box.bbox[3] * scale_y), box.confidence)
+                                      box.bbox[2] * scale_x, box.bbox[3] * scale_y), box.confidence, box.recovered)
                 for box in self._boxes]
+
+    def _propagate(self, previous: MotionFrame | None, current: MotionFrame):
+        if previous is not None:
+            self._boxes = self._geometry.warp(self._boxes, previous.gray, current.gray)
+        self._boxes = [box for box in self._boxes
+                       if current.timestamp - box.detected_at <= self.max_detection_age]
 
     def _infer(self, job: DetectionJob) -> DetectionCompletion:
         started = time.perf_counter()
-        detections = tuple(self.detector.detect(job.frame))
+        detections = tuple(self.detector.detect_at(job.frame, job.source.timestamp))
         return DetectionCompletion(job.source, detections, (time.perf_counter() - started) * 1000)
 
     def _drain(self, current: MotionFrame, *, wait=False):
@@ -133,6 +147,9 @@ class MotionDetector(BaseDetector):
         source = completion.source
         if (source.epoch != current.epoch or source.source_shape != current.source_shape
                 or not 0 <= current.timestamp - source.timestamp <= self.max_detection_age):
+            return
+        if source.sequence == current.sequence:
+            self._boxes = self._geometry.seed(completion)
             return
         history = list(self._history)
         position = next((index for index, item in enumerate(history) if item.sequence == source.sequence), None)
@@ -152,6 +169,9 @@ class MotionDetector(BaseDetector):
         self._history.clear()
         self._boxes = []
         self._pending = None
+        reset_detector = getattr(self.detector, "reset", None)
+        if reset_detector is not None:
+            reset_detector()
 
     def metrics(self) -> dict[str, float | None]:
         elapsed = time.perf_counter() - self._started if self._started is not None else 0

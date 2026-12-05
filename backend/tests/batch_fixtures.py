@@ -6,9 +6,9 @@ import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from runtime_fixtures import write_test_video
 from server.app import create_app
 from server.core.config import Settings
 from server.nodes import FrameAnalysis, FrameInput, PersonFeatures, WorkflowNode
@@ -121,7 +121,6 @@ class SourceBatchFixture:
         manifest_path.parent.mkdir(parents=True)
         manifest = {
             "input": {"queue_capacity": 8}, "defaults": {"confidence": .35, "device": "cpu"},
-            "tracking": {"max_sources": 4},
             "playback": {"segment_seconds": 2, "ready_segments": 2, "prebuffer_segments": 2},
             "metadata": {"classes": ["person"]},
             "node_providers": [f"{__name__}:FixtureSceneNode", f"{__name__}:RecordingIdentityNode"],
@@ -141,14 +140,7 @@ class SourceBatchFixture:
         self.app = create_app(self.settings)
         self.client = TestClient(self.app)
         self.client.__enter__()
-        video = self.root / "fixture.avi"
-        writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
-        self.assertTrue(writer.isOpened())
-        try:
-            for _ in range(6):
-                writer.write(np.full((48, 64, 3), (0, 0, 255), dtype=np.uint8))
-        finally:
-            writer.release()
+        video = write_test_video(self.root / "fixture.avi", [(0, 0, 255)] * 6)
         self.video = video.read_bytes()
         self.sources = [self.upload(f"camera-{index}.avi") for index in range(2)]
 
@@ -182,17 +174,13 @@ class SourceBatchFixture:
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
-    def resolved(self, sources):
-        store = self.app.state.sources
-        return [(store.get(source["id"]), store.target(store.get(source["id"]))) for source in sources]
-
     def recording_jobs(self):
         components = self.app.state.service.components
         create_job = components.create_job
         jobs = []
 
-        def create():
-            job = create_job()
+        def create(**kwargs):
+            job = create_job(**kwargs)
             job.close = Mock(wraps=job.close)
             jobs.append(job)
             return job

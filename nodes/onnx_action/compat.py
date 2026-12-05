@@ -7,8 +7,7 @@ from .config import ActionModelConfig
 
 
 class LegacyActionConfig(NodeConfig):
-    model: ActionModelConfig = Field(default_factory=ActionModelConfig,
-                                    json_schema_extra={"title_key": "nodes.onnx_action.model"})
+    model: ActionModelConfig = Field(default_factory=ActionModelConfig)
 
     @model_validator(mode="before")
     @classmethod

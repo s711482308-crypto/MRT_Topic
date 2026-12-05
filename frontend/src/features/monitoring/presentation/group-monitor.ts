@@ -1,17 +1,16 @@
 import type { AnalysisBatch, Run, Source } from "../../../shared/types/api";
-import type { FrameMetadata, MediaConnectionState, GroupMonitorCallbacks } from "../domain/types";
+import type { BatchMonitorCallbacks, FrameMetadata, MediaConnectionState, PlaybackPosition } from "../domain/types";
 import type { I18n } from "../../../shared/localization/i18n";
-import { textElement } from "../../../shared/dom";
+import { setAttribute, setHidden, setText, textElement } from "../../../shared/dom";
 import { isPlaybackReady, isRunActive } from "../../../shared/status";
 import { videoTime } from "../../../shared/format";
-import { RunMediaClient } from "../application/media-client";
-import { AnalysisOverlay } from "./overlay";
+import { isMediaActive, RunMediaClient } from "../application/media-client";
+import { AnalysisOverlay, showFrameAlert } from "./overlay";
 import { runErrorMessage } from "./run-error";
-import { setAttribute, setHidden, setText } from "./dom-state";
 import { fpsSummary } from "./fps-summary";
 
-/** Keep every group source mounted and playing when the selected source changes. */
-export function createGroupMonitor(root: HTMLElement, i18n: I18n, callbacks: GroupMonitorCallbacks) {
+/** Keep every batch source mounted and playing when the selected source changes. */
+export function createBatchMonitor(root: HTMLElement, i18n: I18n, callbacks: BatchMonitorCallbacks) {
   const tiles = new Map<string, ReturnType<typeof createTile>>();
   const themeRoot = root.closest<HTMLElement>("#mrt-app") ?? root;
 
@@ -24,6 +23,7 @@ export function createGroupMonitor(root: HTMLElement, i18n: I18n, callbacks: Gro
     let disposed = false;
     let playbackStopped = false;
     let playbackFps: number | null = null;
+    let playbackPosition: PlaybackPosition | null = null;
     let framePresented = false;
     const tile = textElement("section", "group-tile");
     const select = textElement("button", "group-tile-heading");
@@ -40,21 +40,26 @@ export function createGroupMonitor(root: HTMLElement, i18n: I18n, callbacks: Gro
     const canvas = document.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true");
     const placeholder = textElement("span", "group-tile-placeholder");
+    const alert = textElement("span", "video-alert");
+    alert.hidden = true;
+    alert.setAttribute("role", "status");
     const footer = textElement("div", "group-tile-footer");
     const position = textElement("span", "");
     const mediaMessage = textElement("span", "");
     const fps = textElement("div", "monitor-fps group-tile-fps");
     footer.append(position, mediaMessage);
-    stage.append(video, canvas, placeholder);
+    stage.append(video, canvas, placeholder, alert);
     tile.append(select, stage, footer, fps);
     root.append(tile);
-    const overlay = new AnalysisOverlay(canvas, video, themeRoot, (key, values) => i18n.t(key, values));
+    const translate = i18n.t.bind(i18n);
+    const overlay = new AnalysisOverlay(canvas, video, themeRoot, translate);
 
     function render(): void {
       const sourceName = source?.name ?? run.source_id;
       const error = runErrorMessage(run, i18n);
       const displayState = error ? "failed" : playbackStopped && isRunActive(run) ? "stopping" : run.state;
       setText(name, sourceName);
+      setAttribute(tile, "aria-label", sourceName);
       const label = i18n.t("selectTrackingMonitor", { name: sourceName });
       setAttribute(select, "aria-label", label);
       setAttribute(video, "aria-label", label);
@@ -67,45 +72,52 @@ export function createGroupMonitor(root: HTMLElement, i18n: I18n, callbacks: Gro
         : i18n.t(playbackStopped ? `state_${displayState}` : run.state === "failed" ? "failedTitle" : isRunActive(run) ? "analyzingBeforePlayback" : `state_${run.state}`);
       setText(placeholder, message);
       setAttribute(placeholder, "role", error ? "alert" : null);
-      setText(position, videoTime(frame?.source_timestamp ?? 0));
       const key = `media_${state}`;
       setText(mediaMessage, error || (i18n.has(key) ? i18n.t(key) : ""));
       setText(fps, fpsSummary(playbackFps, run.processing_fps, i18n, run));
     }
+    function renderFrame(): void {
+      showFrameAlert(alert, frame?.alert_level, translate);
+      setText(position, videoTime(playbackPosition?.time ?? 0));
+    }
+    function clearFrame(): void {
+      frame = null;
+      framePresented = false;
+      playbackPosition = null;
+      overlay.draw(null);
+      renderFrame();
+      callbacks.position(run.id, null);
+    }
     const client = new RunMediaClient(video, {
       onFrame(next) {
         if (disposed || playbackStopped) return;
+        const firstPresentation = !framePresented;
         framePresented = true;
         frame = next?.run_id === run.id ? next : null;
+        if (frame) playbackPosition = { time: frame.source_timestamp, sequence: frame.sequence };
         overlay.draw(frame);
-        render();
-        callbacks.frame(run.id, frame);
+        renderFrame();
+        if (firstPresentation) render();
+        if (frame) callbacks.position(run.id, playbackPosition);
       },
       onPlaybackFps(value) {
         if (disposed || playbackStopped) return;
         playbackFps = value;
         setText(fps, fpsSummary(playbackFps, run.processing_fps, i18n, run));
-        callbacks.fps?.(run.id, value);
+        callbacks.fps(run.id, value);
       },
       onState(next) {
         if (disposed || (playbackStopped && next !== "closed")) return;
         state = next;
-        if (next === "connecting") {
-          frame = null;
-          framePresented = false;
-          overlay.draw(null);
-          callbacks.frame(run.id, null);
-        }
+        if (next === "connecting") clearFrame();
         render();
         callbacks.state();
       },
     });
     return {
-      element: tile,
-      client,
-      get frame() { return frame; },
       get playbackFps() { return playbackFps; },
-      get playing() { return ["connecting", "connected", "buffering"].includes(state); },
+      get playbackPosition() { return playbackPosition; },
+      get playing() { return isMediaActive(state); },
       update(next: Run, nextSource: Source | undefined, selected: boolean, stopPlayback: boolean): void {
         run = next;
         source = nextSource;
@@ -115,12 +127,9 @@ export function createGroupMonitor(root: HTMLElement, i18n: I18n, callbacks: Gro
           connectedRun = false;
           if (shouldStop) {
             playbackFps = null;
-            callbacks.fps?.(run.id, null);
-            frame = null;
-            framePresented = false;
+            callbacks.fps(run.id, null);
             client.close();
-            overlay.draw(null);
-            callbacks.frame(run.id, null);
+            clearFrame();
           }
         }
         setAttribute(select, "aria-pressed", String(selected));
@@ -131,14 +140,14 @@ export function createGroupMonitor(root: HTMLElement, i18n: I18n, callbacks: Gro
           void client.connect(run.id);
         }
       },
-      redraw() { overlay.redraw(); render(); },
+      redraw() { overlay.redraw(); renderFrame(); render(); },
       close() { disposed = true; client.close(); overlay.draw(null); tile.remove(); },
     };
   }
 
   return {
-    update(group: AnalysisBatch | null, sources: readonly Source[], selectedId: string, stopPlayback = false): void {
-      const runs = group?.runs ?? [];
+    update(batch: AnalysisBatch | null, sources: readonly Source[], selectedId: string, stopPlayback: boolean): void {
+      const runs = batch?.runs ?? [];
       const runIds = new Set(runs.map((run) => run.id));
       const sourcesById = new Map<string, Source>();
       for (const source of sources) if (!sourcesById.has(source.id)) sourcesById.set(source.id, source);
@@ -151,10 +160,10 @@ export function createGroupMonitor(root: HTMLElement, i18n: I18n, callbacks: Gro
         tile.update(run, sourcesById.get(run.source_id), run.source_id === selectedId, stopPlayback);
       }
     },
-    frame(runId: string): FrameMetadata | null { return tiles.get(runId)?.frame ?? null; },
     playbackFps(runId: string): number | null { return tiles.get(runId)?.playbackFps ?? null; },
-    playingSourceIds(group: AnalysisBatch | null): string[] {
-      return (group?.runs ?? []).filter((run) => tiles.get(run.id)?.playing).map((run) => run.source_id);
+    playbackPosition(runId: string): PlaybackPosition | null { return tiles.get(runId)?.playbackPosition ?? null; },
+    playingSourceIds(batch: AnalysisBatch | null): string[] {
+      return (batch?.runs ?? []).filter((run) => tiles.get(run.id)?.playing).map((run) => run.source_id);
     },
     redraw(): void { for (const tile of tiles.values()) tile.redraw(); },
     close(): void { for (const tile of tiles.values()) tile.close(); tiles.clear(); },

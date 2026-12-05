@@ -36,7 +36,7 @@ export interface JsonSchema {
 }
 
 export interface InputPortDescriptor { name: string; type: string; accepted_types: string[]; required: boolean }
-export interface OutputPortDescriptor { name: string; type: string }
+export interface OutputPortDescriptor { name: string; type: string; is_analysis?: boolean }
 
 export interface NodeDescriptor {
   kind: string;
@@ -56,12 +56,12 @@ export interface NodeDescriptor {
 export interface PortConnection { node_id: string | null; port: string }
 export interface WorkflowNode { id: string; kind: string; config: JsonObject; connections: Record<string, PortConnection> }
 export interface WorkflowSpec { nodes: WorkflowNode[]; outputs: { analysis?: PortConnection } }
-export interface PipelineDocument { configuration: JsonObject; catalog: NodeDescriptor[]; root_ports: OutputPortDescriptor[]; revision: string }
+export interface PipelineDocument { configuration: JsonValue; catalog: NodeDescriptor[]; root_ports: OutputPortDescriptor[]; revision: string }
 export interface PipelinePosition { x: number; y: number }
 export interface PipelineViewportState { zoom: number; offset: PipelinePosition }
 export interface PipelineEdgeSelection { target: string | null; input: string }
 export type PipelineLayout = Record<string, PipelinePosition>;
-export interface PipelineHistoryEntry { configuration: JsonObject; layout: PipelineLayout; selected: string | null; edge: PipelineEdgeSelection | null }
+export interface PipelineHistoryEntry { configuration: JsonValue; layout: PipelineLayout; selected: string | null; edge: PipelineEdgeSelection | null }
 export interface PipelineClipboard { node: WorkflowNode; position: PipelinePosition | null }
 export type PipelineShortcut = { kind: "undo" | "redo" | "copy" | "cut" | "paste" | "duplicate" | "delete" | "cancel" | "apply" | "zoom-in" | "zoom-out" | "fit" }
   | { kind: "move"; dx: number; dy: number };

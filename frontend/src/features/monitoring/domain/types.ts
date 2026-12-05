@@ -32,11 +32,16 @@ export interface FrameMetadata {
   analysis_timestamp: number | null;
 }
 
-export interface GroupMonitorCallbacks {
+export interface PlaybackPosition {
+  time: number;
+  sequence: number;
+}
+
+export interface BatchMonitorCallbacks {
   select: (sourceId: string) => void;
-  frame: (runId: string, frame: FrameMetadata | null) => void;
+  position: (runId: string, position: PlaybackPosition | null) => void;
   state: () => void;
-  fps?: (runId: string, fps: number | null) => void;
+  fps: (runId: string, fps: number | null) => void;
 }
 
 export interface MonitorContext {
@@ -48,9 +53,11 @@ export interface MonitorContext {
   sourceBusy: boolean;
   connected: boolean;
   notification: string;
-  groupMode?: boolean;
-  batchStopRequested?: boolean;
-  playing?: boolean;
+  hasBatch: boolean;
+  batchStopRequested: boolean;
+  playing: boolean;
+  playbackFps: number | null;
+  playbackPosition: PlaybackPosition | null;
   checkedSourceCount: number;
 }
 

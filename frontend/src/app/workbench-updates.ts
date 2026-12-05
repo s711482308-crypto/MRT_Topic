@@ -10,7 +10,8 @@ const run = (value: unknown): value is Run => object(value) && typeof value.id =
 const batch = (value: unknown): value is AnalysisBatch => object(value) && typeof value.id === "string"
   && Array.isArray(value.runs) && value.runs.every(run);
 const status = (value: unknown): value is ServiceStatus => object(value) && object(value.model)
-  && typeof value.model.available === "boolean" && object(value.capabilities);
+  && typeof value.model.available === "boolean" && object(value.capabilities)
+  && Array.isArray(value.video_extensions) && value.video_extensions.every((entry) => typeof entry === "string");
 const sources = (value: unknown): value is Source[] => Array.isArray(value) && value.every((item) => object(item)
   && typeof item.id === "string" && typeof item.name === "string" && typeof item.kind === "string" && ["video", "camera"].includes(item.kind));
 
@@ -20,7 +21,6 @@ function message(value: unknown): WorkbenchMessage | null {
   if ((full || "status" in value) && !status(value.status)) return null;
   if ((full || "sources" in value) && !sources(value.sources)) return null;
   if ((full || "batch" in value) && value.batch !== null && !batch(value.batch)) return null;
-  if ((full || "run" in value) && value.run !== null && !run(value.run)) return null;
   if ((full || "pipeline_revision" in value) && value.pipeline_revision !== null && typeof value.pipeline_revision !== "string") return null;
   if ("runs" in value && (!Array.isArray(value.runs) || !value.runs.every(run))) return null;
   if ("request_id" in value && typeof value.request_id !== "string") return null;

@@ -20,6 +20,7 @@ export interface CameraSourceRequest {
 
 export interface ServiceStatus {
   service: string;
+  pipeline_error?: { code: string; detail: string } | null;
   model: { name: string; available: boolean; classes: string[] };
   capabilities: {
     person_detection: boolean;
@@ -31,7 +32,7 @@ export interface ServiceStatus {
   };
   limitations: string[];
   max_upload_mb: number;
-  max_tracking_sources: number;
+  video_extensions: string[];
   providers?: Record<string, string>;
   defaults?: { confidence: number };
   action?: ActionStatus | null;
@@ -92,6 +93,12 @@ export interface Run {
   processing_fps: number;
   model_metrics?: { detector_fps?: number; detector_ms?: number | null };
   queue_depth?: number;
+  camera_storage?: {
+    retained_bytes: number;
+    free_bytes: number | null;
+    reserve_reached: boolean;
+    backlog_seconds: number;
+  };
   queue_capacity?: number;
   analysis_timestamp?: number | null;
   analysis_size?: { width: number; height: number } | null;
@@ -120,7 +127,6 @@ export interface WorkbenchSnapshot {
   status: ServiceStatus;
   sources: Source[];
   batch: AnalysisBatch | null;
-  run: Run | null;
   pipeline_revision: string | null;
 }
 
@@ -129,7 +135,6 @@ export interface WorkbenchUpdate {
   status?: ServiceStatus;
   sources?: Source[];
   batch?: AnalysisBatch | null;
-  run?: Run | null;
   runs?: Run[];
   pipeline_revision?: string | null;
 }

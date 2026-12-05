@@ -45,7 +45,7 @@ class RunLifecycleTests(RunFixture, unittest.TestCase):
                 self.assertIn(run.snapshot()["state"], ACTIVE_STATES)
                 deletion = self.client.delete(f"/api/sources/{self.source['id']}")
                 self.assertEqual(deletion.status_code, 409, deletion.text)
-                next_run = self.client.post("/api/runs", json={"source_id": self.source["id"]})
+                next_run = self.client.post("/api/runs/batch", json={"source_ids": [self.source["id"]]})
                 self.assertEqual(next_run.status_code, 409, next_run.text)
             finally:
                 gate.set()
@@ -62,9 +62,8 @@ class RunLifecycleTests(RunFixture, unittest.TestCase):
             run = self.start()
             self.assertTrue(entered.wait(timeout=2))
             try:
-                stopped = self.client.post(f"/api/runs/{run.data['id']}/stop")
-                self.assertEqual(stopped.status_code, 200, stopped.text)
-                self.assertEqual(stopped.json()["state"], "stopping")
+                stopped = self.app.state.runs.stop(run.data["id"])
+                self.assertEqual(stopped.snapshot()["state"], "stopping")
                 deletion = self.client.delete(f"/api/sources/{self.source['id']}")
                 self.assertEqual(deletion.status_code, 409, deletion.text)
             finally:

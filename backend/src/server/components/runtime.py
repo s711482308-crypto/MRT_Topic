@@ -18,11 +18,32 @@ FRAME_VALUES = (DetectionBatch, PersonTracks, PersonFeatures, FrameAnalysis)
 logger = logging.getLogger(__name__)
 
 
+class SourceProgress:
+    """Track original observation time for the finite set of active group members."""
+
+    def __init__(self, source_ids):
+        self._times = dict.fromkeys(source_ids, -math.inf)
+        self._lock = threading.Lock()
+
+    def observe(self, source_id, timestamp):
+        with self._lock:
+            self._times[source_id] = max(self._times[source_id], timestamp)
+            return self._times.copy()
+
+    def finish(self, source_id):
+        with self._lock:
+            self._times.pop(source_id, None)
+
+
 class WorkflowJob:
     """Only nodes declaring group scope share state between the source graphs."""
 
-    def __init__(self, manager):
+    def __init__(self, manager, *, source_count: int | None = None, source_ids=None, output=None):
         self.manager = manager
+        self.output = manager.definition.outputs["analysis"] if output is None else output
+        self.node_order = manager.active_order if output is None else manager.order_for_output(output)
+        self.source_count = source_count if source_ids is None else len(source_ids)
+        self.source_progress = None if source_ids is None else SourceProgress(source_ids)
         self._lock = threading.RLock()
         self.shared = {}
         self.prepared = set()
@@ -34,16 +55,19 @@ class WorkflowJob:
                 raise RuntimeError("Workflow job is closed")
             nodes = {}
             try:
-                for identifier in self.manager.active_order:
+                for identifier in self.node_order:
                     spec = self.manager.nodes[identifier]
-                    if spec.provider.scope == "group":
-                        if identifier not in self.shared:
-                            self.shared[identifier] = spec.provider(
-                                spec.config.model_copy(deep=True), self.manager.node_context(spec.provider, confidence, frame_stride))
+                    if identifier in self.shared:
                         nodes[identifier] = self.shared[identifier]
-                    else:
-                        nodes[identifier] = spec.provider(
-                            spec.config.model_copy(deep=True), self.manager.node_context(spec.provider, confidence, frame_stride))
+                        continue
+                    config = spec.config.model_copy(deep=True)
+                    context = self.manager.node_context(spec.provider, confidence, frame_stride,
+                                                        source_count=self.source_count,
+                                                        source_progress=self.source_progress)
+                    node = spec.provider(config, context)
+                    if spec.provider.scope == "group":
+                        self.shared[identifier] = node
+                    nodes[identifier] = node
             except Exception:
                 for identifier, node in reversed(list(nodes.items())):
                     if identifier not in self.shared:
@@ -98,13 +122,26 @@ class GraphAnalyzer(BaseFrameAnalyzer):
                 node.prepare()
 
     def analyze_packet(self, packet, source_id, group_id=None):
+        return self._analysis_result(self.execute_packet(packet, source_id, group_id), packet.timestamp)
+
+    def execute_packet(self, packet, source_id, group_id=None):
+        """Run the job's selected output with the normal per-frame validation."""
         frame = FrameInput(packet.frame, packet.timestamp, source_id, packet.index,
                            packet.capture_timestamp, group_id)
         return self._execute(frame)
 
     def analyze(self, frame, timestamp):
         self._sequence += 1
-        return self._execute(FrameInput(frame, timestamp, "source", self._sequence))
+        value = self._execute(FrameInput(frame, timestamp, "source", self._sequence))
+        return self._analysis_result(value, timestamp)
+
+    @staticmethod
+    def _analysis_result(value, timestamp):
+        if value is None:
+            return AnalysisResult([], [], "unknown", timestamp)
+        if not isinstance(value, FrameAnalysis):
+            raise ValueError("Workflow analysis requires a FrameAnalysis output")
+        return value.result
 
     @staticmethod
     def _validate_frame(value, frame):
@@ -146,14 +183,7 @@ class GraphAnalyzer(BaseFrameAnalyzer):
                     raise ValueError(f"Node {identifier} output {name} has invalid runtime type")
                 self._validate_frame(value, frame)
                 values[(identifier, name)] = value
-        endpoint = self.job.manager.definition.outputs["analysis"]
-        final = values.get((endpoint.node_id, endpoint.port))
-        result = final.result if isinstance(final, FrameAnalysis) else final
-        if result is None:
-            return AnalysisResult([], [], "unknown", frame.timestamp)
-        if result.timestamp != frame.timestamp:
-            raise ValueError("Workflow analysis timestamp does not match its source frame")
-        return result
+        return values.get((self.job.output.node_id, self.job.output.port))
 
     def metrics(self):
         result = {}

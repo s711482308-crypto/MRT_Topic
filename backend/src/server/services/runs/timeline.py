@@ -5,6 +5,7 @@ import threading
 from collections import deque
 from contextlib import contextmanager
 
+from ...core.config import DEFAULT_PLAYBACK
 from ...core.errors import RunError
 
 
@@ -16,8 +17,8 @@ class AnalysisTimeline:
     JSON bytes isolate retained results from callers' mutable model objects.
     """
 
-    def __init__(self, segment_frames: int | None, max_ready_segments: int = 2,
-                 metadata_limit_bytes: int = 256 * 1024 * 1024, *,
+    def __init__(self, segment_frames: int | None, max_ready_segments: int = DEFAULT_PLAYBACK.ready_segments,
+                 metadata_limit_bytes: int = DEFAULT_PLAYBACK.metadata_limit_bytes, *,
                  lock, cancel_event: threading.Event):
         if (segment_frames is not None and (type(segment_frames) is not int or segment_frames <= 0)) or any(
                 type(value) is not int or value <= 0 for value in (max_ready_segments, metadata_limit_bytes)):

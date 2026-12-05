@@ -2,7 +2,6 @@
   "zh-TW": {
     "nodes.onnx_action.title": "ONNX 動作辨識",
     "nodes.onnx_action.category": "動作辨識",
-    "nodes.onnx_action.model": "動作模型與部署",
     "nodes.onnx_action.model_path": "模型檔案",
     "nodes.onnx_action.label_path": "標籤檔案",
     "nodes.onnx_action.config_path": "部署設定",
@@ -17,7 +16,6 @@
   "en": {
     "nodes.onnx_action.title": "ONNX action recognition",
     "nodes.onnx_action.category": "Action recognition",
-    "nodes.onnx_action.model": "Action model and deployment",
     "nodes.onnx_action.model_path": "Model file",
     "nodes.onnx_action.label_path": "Label file",
     "nodes.onnx_action.config_path": "Deployment configuration",

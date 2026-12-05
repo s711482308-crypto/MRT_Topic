@@ -16,4 +16,4 @@ class YoloModelNode(ModelProviderNode[DetectionModel]):
 
     def create_model(self):
         return YoloModel(self.context.asset_path(self.config.path), self.config.image_size,
-                         self.config.device or self.context.device, self.config.torch_threads)
+                         self.config.device or self.context.device)

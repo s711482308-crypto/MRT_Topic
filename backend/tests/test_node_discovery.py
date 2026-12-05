@@ -1,7 +1,10 @@
-"""Drop-in packages, immutable source snapshots and public workflow API coverage."""
+"""Discover and reload node providers without changing active snapshots."""
 
+import ast
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -11,9 +14,15 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 from unittest.mock import patch
 
-import cv2
-import numpy as np
+import server
+from component_fixtures import (
+    EXTERNAL_NODE,
+    ComponentFixture,
+    connection,
+    specification,
+)
 from fastapi.testclient import TestClient
+from runtime_fixtures import write_test_video
 from server.app import create_app
 from server.components.manager import ComponentManager
 from server.core.config import Settings
@@ -108,20 +117,9 @@ class NodeDiscoveryTests(unittest.TestCase):
             (directory / filename).write_text(source, encoding="utf-8")
         return directory
 
-    def video(self):
-        path = self.root / "input.avi"
-        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
-        self.assertTrue(writer.isOpened())
-        try:
-            for _ in range(6):
-                writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
-        finally:
-            writer.release()
-        return path
-
     def test_drop_in_package_reloads_applies_and_executes_through_public_api_then_can_be_removed(self):
         app = create_app(Settings(root=self.root))
-        video = self.video()
+        video = write_test_video(self.root / "input.avi")
         with TestClient(app) as client:
             original = client.get("/api/pipeline")
             self.assertEqual(original.status_code, 200, original.text)
@@ -138,7 +136,7 @@ class NodeDiscoveryTests(unittest.TestCase):
             self.assertEqual(descriptor["config_schema"]["properties"]["offset"]["minimum"], 0)
             self.assertEqual(descriptor["input_ports"], [dict(name="image", type="FrameInput",
                                                              accepted_types=["FrameInput"], required=True)])
-            self.assertEqual(descriptor["output_ports"], [dict(name="result", type="FrameAnalysis")])
+            self.assertEqual(descriptor["output_ports"], [dict(name="result", type="FrameAnalysis", is_analysis=True)])
             configuration = discovered.json()["configuration"]
             configuration["workflow"] = workflow("drop_in_analysis", dict(marker="configured", offset=40))
             saved = client.put("/api/pipeline", json=dict(configuration=configuration,
@@ -149,11 +147,11 @@ class NodeDiscoveryTests(unittest.TestCase):
             uploaded = client.post("/api/sources", files={"file": ("input.avi", video.read_bytes())})
             self.assertEqual(uploaded.status_code, 201, uploaded.text)
             source_id = uploaded.json()["id"]
-            started = client.post("/api/runs", json=dict(source_id=source_id, frame_stride=1))
+            started = client.post("/api/runs/batch", json=dict(source_ids=[source_id], frame_stride=1))
             self.assertEqual(started.status_code, 201, started.text)
-            run = app.state.runs.get(started.json()["id"])
+            run = app.state.runs.get(started.json()["runs"][0]["id"])
             run.thread.join(timeout=5)
-            result = client.get(f"/api/runs/{run.data['id']}").json()
+            result = client.get("/api/runs/batch/current").json()["runs"][0]
             self.assertEqual(result["state"], "completed", result)
             self.assertEqual(result["processed_frames"], 6)
             self.assertEqual(result["persons"][0]["id"], 41)
@@ -175,9 +173,9 @@ class NodeDiscoveryTests(unittest.TestCase):
             response = client.put("/api/pipeline", json=dict(configuration=repaired,
                                                              revision=removed.json()["revision"]))
             self.assertEqual(response.status_code, 200, response.text)
-            started = client.post("/api/runs", json=dict(source_id=source_id))
+            started = client.post("/api/runs/batch", json=dict(source_ids=[source_id]))
             self.assertEqual(started.status_code, 201, started.text)
-            restored = app.state.runs.get(started.json()["id"])
+            restored = app.state.runs.get(started.json()["runs"][0]["id"])
             restored.thread.join(timeout=5)
             self.assertEqual(restored.snapshot()["state"], "completed", restored.snapshot())
             self.assertEqual(restored.snapshot()["persons"][0]["label"], "package:first")
@@ -218,6 +216,56 @@ class NodeDiscoveryTests(unittest.TestCase):
             self.assertEqual(analyzer.analyze(None, 1).timestamp, 1)
         finally:
             analyzer.close()
+
+    def test_cold_start_keeps_unknown_graph_editable_and_repair_restores_admission(self):
+        self.manifest["workflow"] = workflow("removed_package")
+        app = create_app(self.write_manifest())
+        before = self.path.read_bytes()
+        video = write_test_video(self.root / "input.avi").read_bytes()
+        with TestClient(app) as client:
+            status = client.get("/api/status").json()
+            diagnostic = status["pipeline_error"]
+            self.assertEqual(diagnostic["code"], "pipeline_configuration_invalid")
+            self.assertIn("removed_package", diagnostic["detail"])
+            self.assertFalse(status["model"]["available"])
+            self.assertFalse(any(status["capabilities"].values()))
+            with client.websocket_connect("/api/updates") as viewer:
+                self.assertEqual(viewer.receive_json()["status"]["pipeline_error"], diagnostic)
+            sources = [client.post("/api/sources", files={"file": ("input.avi", video)}).json()["id"]
+                       for _ in range(2)]
+            for selection in (sources[:1], sources):
+                response = client.post("/api/runs/batch", json={"source_ids": selection})
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertEqual(response.json()["detail"], diagnostic)
+            document = client.get("/api/pipeline").json()
+            self.assertEqual(document["configuration"]["workflow"], self.manifest["workflow"])
+            self.assertEqual({node["kind"] for node in document["catalog"]}, {"discovery_base"})
+            self.assertEqual(self.path.read_bytes(), before)
+            save = dict(configuration=document["configuration"], revision=document["revision"])
+            self.assertEqual(client.put("/api/pipeline", json=save).status_code, 422)
+            self.assertEqual(self.path.read_bytes(), before)
+            save["configuration"]["workflow"] = workflow("discovery_base")
+            result = client.put("/api/pipeline", json=save)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertIsNone(client.get("/api/status").json()["pipeline_error"])
+            started = client.post("/api/runs/batch", json={"source_ids": sources[:1]})
+            self.assertEqual(started.status_code, 201, started.text)
+            run = app.state.runs.get(started.json()["runs"][0]["id"])
+            run.thread.join(timeout=5)
+            self.assertEqual(run.snapshot()["state"], "completed")
+
+    def test_cold_start_with_a_missing_collection_exposes_the_saved_revision(self):
+        self.manifest["node_paths"] = ["missing_directory"]
+        app = create_app(self.write_manifest())
+        with TestClient(app) as client:
+            current = client.get("/api/pipeline").json()
+            self.assertEqual(current["configuration"], self.manifest)
+            self.assertEqual(current["catalog"], [])
+            current["configuration"]["node_paths"] = ["nodes"]
+            saved = client.put("/api/pipeline", json=dict(configuration=current["configuration"],
+                                                          revision=current["revision"]))
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertIsNone(client.get("/api/status").json()["pipeline_error"])
 
     def test_fingerprint_and_execution_use_one_capture_of_each_source_file(self):
         package = self.root / "nodes" / "base"
@@ -282,6 +330,95 @@ class NodeDiscoveryTests(unittest.TestCase):
         initializer.write_text(PACKAGE_INIT, encoding="utf-8")
         self.assertEqual(set(NodeRegistry(Settings(root=self.root)).providers), {"discovery_base"})
 
+
+class ComponentDiscoveryTests(ComponentFixture, unittest.TestCase):
+    def test_node_paths_discover_new_kinds_and_keep_existing_snapshot_after_reload(self):
+        directory = self.root / "nodes"
+        directory.mkdir()
+        path = directory / "custom.py"
+        path.write_text(EXTERNAL_NODE, encoding="utf-8")
+        self.manifest["node_providers"] = []
+        self.manifest["node_paths"] = ["nodes"]
+        self.manifest["workflow"]["nodes"] = [specification(
+            "final", "external_one", {"frame": connection(None, "frame")})]
+        original = ComponentManager(self.settings())
+        analyzer = original.create_analyzer(.5)
+        try:
+            stamp = path.stat()
+            path.write_text(EXTERNAL_NODE.replace("external_one", "external_two").replace('"first"', '"later"'),
+                            encoding="utf-8")
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.manifest["workflow"]["nodes"][0]["kind"] = "external_two"
+            refreshed = ComponentManager(self.settings())
+            self.assertIn("external_two", refreshed.registry.providers)
+            self.assertNotIn("external_two", original.registry.providers)
+            self.assertEqual(analyzer.analyze(None, 0).persons[0]["marker"], "first")
+            updated = refreshed.create_analyzer(.5)
+            try:
+                self.assertEqual(updated.analyze(None, 0).persons[0]["marker"], "later")
+            finally:
+                updated.close()
+        finally:
+            analyzer.close()
+
+    def test_package_helper_reload_uses_updated_helper_without_mutating_existing_instances(self):
+        directory = self.root / "nodes" / "external"
+        directory.mkdir(parents=True)
+        initializer = directory / "__init__.py"
+        initializer.write_text("from .helper import MARKER\n" + EXTERNAL_NODE.replace('marker = "first"', "marker = MARKER"),
+                               encoding="utf-8")
+        helper = directory / "helper.py"
+        helper.write_text('MARKER = "first"\n', encoding="utf-8")
+        self.manifest["node_providers"] = []
+        self.manifest["node_paths"] = ["nodes"]
+        self.manifest["workflow"]["nodes"] = [specification(
+            "final", "external_one", {"frame": connection(None, "frame")})]
+        original = ComponentManager(self.settings())
+        analyzer = original.create_analyzer(.5)
+        try:
+            stamp = helper.stat()
+            helper.write_text('MARKER = "later"\n', encoding="utf-8")
+            os.utime(helper, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            refreshed = ComponentManager(self.settings())
+            updated = refreshed.create_analyzer(.5)
+            try:
+                self.assertEqual(analyzer.analyze(None, 0).persons[0]["marker"], "first")
+                self.assertEqual(updated.analyze(None, 0).persons[0]["marker"], "later")
+                self.assertIsNot(refreshed.registry.providers["external_one"], original.registry.providers["external_one"])
+            finally:
+                updated.close()
+        finally:
+            analyzer.close()
+
+    def test_library_import_does_not_load_application_or_create_resources(self):
+        script = '''import importlib.abc
+import sys
+from pathlib import Path
+class BlockApplication(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "app" or fullname.startswith("app."):
+            raise ImportError("No application providers")
+sys.meta_path.insert(0, BlockApplication())
+before = set(Path.cwd().rglob("*"))
+from server.nodes import WorkflowNode, FrameInput, NodeConfig
+from server.components.manager import ComponentManager
+from server.app import create_app
+assert callable(create_app)
+assert not any(name in sys.modules for name in ("torch", "ultralytics", "onnxruntime", "mmaction"))
+assert set(Path.cwd().rglob("*")) == before
+'''
+        process = subprocess.run([sys.executable, "-c", script], cwd=self.root, capture_output=True, text=True,
+                                 env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), timeout=15)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        for path in Path(server.__file__).resolve().parent.rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            imports = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imports.extend(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imports.append(node.module)
+            self.assertFalse(any(name == "app" or name.startswith("app.") for name in imports), str(path))
 
 if __name__ == "__main__":
     unittest.main()

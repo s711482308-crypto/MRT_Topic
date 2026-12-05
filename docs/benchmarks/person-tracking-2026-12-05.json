@@ -1,0 +1,92 @@
+{
+  "detection_manifest": "person-detection-2026-12-05.json",
+  "annotation_method": "Manual review of source video frames without tracker or detector predictions.",
+  "identity_scope": "Anonymous IDs are consistent within one source SHA-256 across sparse and dense frames. Null means the person box is valid but the identity is uncertain.",
+  "sparse_frames": "Join the detection manifest by video SHA-256 and zero-based frame index for split, boxes and ignore regions. ids[i] labels boxes[i] in the original order.",
+  "dense_frames": "Additional manually reviewed crossing and occlusion samples. The default split is dense. Explicit split and sequence values identify independent windows; reset metric histories per video, split and sequence. Each frame lists boxes, corresponding ids and ignore regions. Ignore regions cover observations whose visible extent is too uncertain to score. Image dimensions, coordinates and per-video ROI follow the detection manifest.",
+  "videos": [
+    {
+      "sha256": "0c1aaae8152371e37877c41586e6289b66f7278359cc8834c70849b223bfd344",
+      "sparse_frames": [
+        {"index": 9, "ids": ["B", "A", "D", "C", "E"]},
+        {"index": 28, "ids": ["A", "B", "C", "D", "E"]},
+        {"index": 46, "ids": ["A", "B", "C", "D", "E"]},
+        {"index": 65, "ids": ["A", "F", "B", "C", "D", "E"]},
+        {"index": 84, "ids": ["A", "G", "F", "D", "B", "E"]},
+        {"index": 103, "ids": ["A", "F", "B", "E"]},
+        {"index": 121, "ids": ["G", "A", "F", "B"]},
+        {"index": 140, "ids": ["A", null, "F", "B"]},
+        {"index": 18, "ids": ["B", "A", "D", "C", "E"]},
+        {"index": 56, "ids": ["A", "B", "C", "D", "E"]},
+        {"index": 93, "ids": ["A", "F", "D", "B", "E"]},
+        {"index": 131, "ids": ["A", "F", "B"]}
+      ],
+      "dense_frames": [
+        {"index": 10, "boxes": [[206, 125, 380, 457], [297, 158, 500, 479], [349, 276, 611, 543], [485, 163, 651, 527], [423, 462, 721, 631]], "ids": ["B", "A", "D", "C", "E"], "ignore": []},
+        {"index": 14, "boxes": [[208, 128, 390, 455], [296, 164, 475, 483], [400, 285, 652, 559], [483, 165, 663, 535], [438, 463, 721, 630]], "ids": ["B", "A", "D", "C", "E"], "ignore": []},
+        {"index": 17, "boxes": [[209, 127, 405, 458], [252, 171, 443, 487], [458, 300, 686, 579], [478, 166, 676, 541], [446, 470, 722, 626]], "ids": ["B", "A", "D", "C", "E"], "ignore": []},
+        {"index": 20, "boxes": [[224, 126, 425, 455], [232, 166, 431, 488], [494, 301, 721, 584], [487, 163, 695, 539], [458, 475, 735, 630]], "ids": ["B", "A", "D", "C", "E"], "ignore": []},
+        {"index": 23, "boxes": [[251, 128, 456, 456], [216, 153, 427, 486], [544, 299, 768, 585], [505, 162, 699, 530], [464, 481, 773, 634]], "ids": ["B", "A", "D", "C", "E"], "ignore": []},
+        {"index": 26, "boxes": [[279, 126, 469, 455], [202, 143, 380, 489], [564, 290, 782, 583], [513, 162, 705, 522], [467, 490, 799, 642]], "ids": ["B", "A", "D", "C", "E"], "ignore": []},
+        {"split": "occlusion_holdout", "sequence": "shop_aprons", "index": 67, "boxes": [[260, 347, 415, 574], [412, 155, 597, 535], [477, 277, 747, 635], [644, 285, 867, 654], [766, 323, 980, 700], [543, 542, 919, 708]], "ids": ["A", "F", "B", "C", "D", "E"], "ignore": [[283, 103, 455, 395], [392, 104, 498, 409]]},
+        {"split": "occlusion_holdout", "sequence": "shop_aprons", "index": 70, "boxes": [[260, 366, 418, 583], [439, 171, 614, 550], [502, 277, 764, 638], [661, 282, 868, 658], [774, 329, 971, 700], [545, 544, 921, 708]], "ids": ["A", "F", "B", "C", "D", "E"], "ignore": [[289, 117, 479, 425], [398, 115, 505, 433]]},
+        {"split": "occlusion_holdout", "sequence": "shop_aprons", "index": 73, "boxes": [[258, 374, 416, 593], [447, 175, 628, 556], [506, 291, 812, 652], [662, 285, 866, 652], [768, 338, 959, 700], [548, 545, 923, 710]], "ids": ["A", "F", "B", "C", "D", "E"], "ignore": [[292, 125, 483, 427], [394, 127, 513, 446]]},
+        {"split": "occlusion_holdout", "sequence": "shop_aprons", "index": 76, "boxes": [[257, 363, 418, 595], [305, 127, 504, 455], [457, 185, 644, 565], [510, 293, 867, 655], [655, 281, 860, 645], [762, 338, 940, 690], [548, 548, 924, 716]], "ids": ["A", "G", "F", "B", "C", "D", "E"], "ignore": [[409, 136, 529, 462]]},
+        {"split": "occlusion_holdout", "sequence": "shop_aprons", "index": 79, "boxes": [[255, 339, 415, 602], [314, 138, 512, 516], [460, 191, 675, 573], [529, 311, 894, 651], [640, 261, 839, 631], [744, 325, 926, 675], [552, 550, 927, 716]], "ids": ["A", "G", "F", "B", "C", "D", "E"], "ignore": [[422, 143, 537, 476]]},
+        {"split": "occlusion_holdout", "sequence": "shop_aprons", "index": 82, "boxes": [[257, 310, 428, 607], [330, 146, 523, 536], [456, 205, 666, 595], [543, 350, 890, 658], [732, 316, 908, 660], [553, 540, 936, 716]], "ids": ["A", "G", "F", "B", "D", "E"], "ignore": [[434, 143, 550, 488], [628, 257, 829, 630]]},
+        {"split": "occlusion_holdout", "sequence": "shop_aprons", "index": 86, "boxes": [[260, 270, 434, 622], [356, 148, 531, 539], [439, 213, 650, 603], [544, 376, 895, 665], [737, 307, 908, 649], [576, 532, 940, 719]], "ids": ["A", "G", "F", "B", "D", "E"], "ignore": [[449, 149, 565, 495], [613, 247, 805, 617]]},
+        {"split": "final_occlusion", "sequence": "shop_counter", "index": 104, "boxes": [[295, 205, 573, 640], [409, 199, 690, 611], [599, 358, 845, 705], [647, 511, 953, 705]], "ids": ["A", "F", "B", "E"], "ignore": [[398, 151, 536, 579], [537, 194, 686, 604], [611, 241, 783, 581]]},
+        {"split": "final_occlusion", "sequence": "shop_counter", "index": 108, "boxes": [[307, 195, 566, 632], [405, 203, 705, 622], [609, 351, 818, 708]], "ids": ["A", "F", "B"], "ignore": [[373, 134, 512, 543], [498, 166, 652, 583], [576, 210, 772, 570], [626, 516, 887, 688]]},
+        {"split": "final_occlusion", "sequence": "shop_counter", "index": 112, "boxes": [[324, 188, 573, 628], [407, 212, 725, 616], [607, 341, 801, 705]], "ids": ["A", "F", "B"], "ignore": [[318, 122, 472, 506], [452, 157, 579, 530], [568, 204, 757, 574], [607, 520, 868, 670]]},
+        {"split": "final_occlusion", "sequence": "shop_counter", "index": 116, "boxes": [[300, 111, 446, 468], [305, 182, 579, 628], [413, 213, 714, 610], [599, 337, 797, 708]], "ids": ["G", "A", "F", "B"], "ignore": [[418, 140, 552, 533], [540, 194, 739, 578], [593, 507, 849, 659]]},
+        {"split": "final_occlusion", "sequence": "shop_counter", "index": 120, "boxes": [[275, 102, 432, 469], [306, 175, 512, 632], [409, 204, 706, 615], [598, 323, 809, 704]], "ids": ["G", "A", "F", "B"], "ignore": [[419, 145, 509, 537], [509, 202, 716, 584], [590, 489, 835, 659]]},
+        {"split": "final_occlusion", "sequence": "shop_counter", "index": 124, "boxes": [[268, 101, 428, 483], [306, 169, 514, 631], [416, 207, 693, 637], [600, 325, 799, 694]], "ids": ["G", "A", "F", "B"], "ignore": [[409, 146, 505, 523], [499, 200, 699, 573], [590, 513, 814, 661], [531, 128, 638, 424]]},
+        {"split": "final_occlusion", "sequence": "shop_counter", "index": 128, "boxes": [[265, 100, 419, 488], [293, 163, 518, 611], [451, 219, 680, 647], [601, 337, 804, 696]], "ids": ["G", "A", "F", "B"], "ignore": [[392, 145, 493, 511], [441, 203, 568, 552], [585, 529, 807, 658], [544, 136, 651, 436]]}
+      ]
+    },
+    {
+      "sha256": "9a844478f687bf4fcdf869ef5518dd593e619327c2d9a0aba1324b5bfe3eb985",
+      "sparse_frames": [
+        {"index": 25, "ids": ["X", "Y"]},
+        {"index": 75, "ids": ["X", "Z", "Y"]},
+        {"index": 125, "ids": ["X", "Z", "Y"]},
+        {"index": 175, "ids": ["X", "Z", "Y"]},
+        {"index": 225, "ids": ["Y"]},
+        {"index": 275, "ids": ["Y", "X", "Z"]},
+        {"index": 325, "ids": ["Y", "X", "Z"]},
+        {"index": 375, "ids": ["Y", "X"]},
+        {"index": 425, "ids": ["X", "Z"]},
+        {"index": 475, "ids": ["X"]},
+        {"index": 525, "ids": ["Y"]},
+        {"index": 575, "ids": ["Y"]},
+        {"index": 100, "ids": ["X", "Z", "Y"]},
+        {"index": 250, "ids": ["Y", "X"]},
+        {"index": 400, "ids": ["Y", "X"]},
+        {"index": 550, "ids": ["Y"]}
+      ],
+      "dense_frames": [
+        {"index": 90, "boxes": [[520, 135, 648, 311], [613, 135, 805, 401], [154, 435, 536, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"index": 96, "boxes": [[510, 135, 610, 311], [589, 135, 794, 402], [154, 435, 536, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"index": 104, "boxes": [[485, 135, 588, 314], [539, 135, 643, 306], [154, 434, 535, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"index": 110, "boxes": [[465, 135, 564, 318], [499, 135, 613, 310], [154, 435, 535, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"index": 116, "boxes": [[441, 135, 555, 315], [481, 135, 603, 310], [154, 442, 536, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"index": 122, "boxes": [[455, 135, 555, 316], [480, 135, 607, 310], [154, 459, 562, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"split": "occlusion_holdout", "sequence": "doorway", "index": 160, "boxes": [[618, 135, 745, 362], [680, 135, 808, 418], [330, 446, 551, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"split": "occlusion_holdout", "sequence": "doorway", "index": 166, "boxes": [[645, 135, 782, 397], [712, 135, 842, 399], [331, 402, 549, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"split": "occlusion_holdout", "sequence": "doorway", "index": 172, "boxes": [[704, 135, 830, 420], [750, 135, 890, 405], [338, 400, 547, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"split": "occlusion_holdout", "sequence": "doorway", "index": 178, "boxes": [[703, 142, 872, 423], [744, 135, 889, 414], [316, 413, 545, 585]], "ids": ["X", "Z", "Y"], "ignore": []},
+        {"split": "occlusion_holdout", "sequence": "doorway", "index": 184, "boxes": [[705, 135, 956, 432], [318, 428, 540, 585]], "ids": ["X", "Y"], "ignore": [[751, 155, 944, 419]]},
+        {"split": "occlusion_holdout", "sequence": "doorway", "index": 190, "boxes": [[740, 135, 1000, 435], [313, 438, 536, 585]], "ids": ["X", "Y"], "ignore": [[745, 207, 1003, 425]]},
+        {"split": "occlusion_holdout", "sequence": "doorway", "index": 196, "boxes": [[765, 216, 1013, 464], [302, 459, 530, 585]], "ids": ["X", "Y"], "ignore": [[822, 255, 1015, 450]]},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 342, "boxes": [[244, 491, 374, 585], [855, 279, 1108, 577], [811, 451, 1102, 581]], "ids": ["Y", "X", "Z"], "ignore": []},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 348, "boxes": [[247, 486, 374, 585], [926, 296, 1126, 585]], "ids": ["Y", "X"], "ignore": [[902, 442, 1109, 580]]},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 354, "boxes": [[272, 463, 419, 585], [997, 337, 1166, 585]], "ids": ["Y", "X"], "ignore": [[973, 484, 1135, 585]]},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 360, "boxes": [[292, 423, 512, 585], [1096, 389, 1266, 585], [992, 469, 1138, 585]], "ids": ["Y", "X", "Z"], "ignore": []},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 366, "boxes": [[313, 391, 532, 585], [1138, 372, 1280, 585], [1023, 476, 1171, 585]], "ids": ["Y", "X", "Z"], "ignore": []},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 372, "boxes": [[315, 373, 528, 585], [1139, 368, 1280, 585]], "ids": ["Y", "X"], "ignore": [[1049, 504, 1191, 585]]},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 378, "boxes": [[311, 374, 511, 585], [1159, 297, 1280, 585], [1090, 453, 1210, 585]], "ids": ["Y", "X", "Z"], "ignore": []},
+        {"split": "final_occlusion", "sequence": "living_room_edge", "index": 384, "boxes": [[302, 388, 493, 585], [1149, 255, 1280, 585]], "ids": ["Y", "X"], "ignore": [[1108, 453, 1211, 585]]}
+      ]
+    }
+  ]
+}

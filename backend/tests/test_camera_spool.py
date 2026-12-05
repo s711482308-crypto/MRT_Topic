@@ -6,12 +6,14 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import av
 import numpy as np
 from server.input.camera_spool import CameraSpoolProducer
 from server.input.camera_store import CameraInputStore
+from server.services.runs.session import Run
 from server.types.stream import FramePacket, InputComplete, InputSegmentComplete
 
 
@@ -122,6 +124,56 @@ class CameraSpoolTests(unittest.TestCase):
         packets = list(producer.packets())
         self.assertEqual(len([item for item in packets if isinstance(item, FramePacket)]), 2)
         self.assertEqual(packets[-1], InputComplete(2))
+
+    def test_disk_reserve_stops_before_first_read(self):
+        producer, camera, directory = self.make()
+        with patch("server.input.camera_store.shutil.disk_usage", return_value=SimpleNamespace(free=0)):
+            self.capture(producer, camera)
+        self.assertEqual(camera.index, 0)
+        self.assertTrue(camera.released)
+        self.assertFalse(directory.exists())
+        self.assertEqual(list(producer.packets()), [InputComplete(0, "spool_low_space")])
+        self.assertTrue(producer.store.storage_status(None)["reserve_reached"])
+
+    def test_disk_reserve_seals_pending_input_without_a_viewer_and_allows_drain(self):
+        producer, camera, directory = self.make(chunk_seconds=2)
+        reserve = 512 * 1024 ** 2
+        with patch("server.input.camera_store.shutil.disk_usage",
+                   side_effect=[SimpleNamespace(free=value) for value in (reserve + 100, reserve + 50, reserve)]):
+            self.capture(producer, camera)
+        self.assertEqual(camera.index, 2)
+        self.assertTrue(producer.capture_stop_event.is_set())
+        self.assertFalse(producer.consumer_cancel_event.is_set())
+        self.assertFalse(list(directory.glob("*.part")))
+        retained = sum(path.stat().st_size for path in directory.iterdir())
+        self.assertGreater(retained, 0)
+        run = Run({"id": "camera", "kind": "camera"}, .5, 1)
+        run.camera_input = producer.store
+        self.assertEqual(run.snapshot()["camera_storage"], dict(
+            retained_bytes=retained, free_bytes=reserve, reserve_reached=True, backlog_seconds=.033))
+        packets = list(producer.packets())
+        self.assertEqual([p.index for p in packets if isinstance(p, FramePacket)], [0, 1])
+        self.assertEqual(packets[-1], InputComplete(2))
+        self.assertTrue(directory.exists())
+        producer.store.release_through(2)
+        self.assertEqual(producer.store.storage_status(.033333333)["retained_bytes"], 0)
+        self.assertFalse(directory.exists())
+
+    def test_retained_byte_count_includes_sealed_file_that_could_not_be_removed(self):
+        producer, camera, directory = self.make(count=2)
+        self.capture(producer, camera)
+        list(producer.packets())
+        video = next(directory.glob("*.mkv"))
+        unlink = Path.unlink
+
+        def keep_open_file(path, **options):
+            if path == video:
+                raise PermissionError("input file is open")
+            return unlink(path, **options)
+
+        with patch.object(Path, "unlink", keep_open_file), self.assertLogs("server.input.camera_store"):
+            producer.store.release_through(2)
+        self.assertEqual(producer.store.storage_status(None)["retained_bytes"], video.stat().st_size)
 
     def test_chunk_is_deleted_only_after_analysis_boundary_and_playback_release(self):
         producer, camera, directory = self.make()

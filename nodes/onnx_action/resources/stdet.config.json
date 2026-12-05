@@ -10,7 +10,8 @@
     "roi_coordinate_space": "resized_pixels",
     "output_kind": "logits",
     "spatial_patch_size": 16,
-    "spatial_tokens": 196
+    "spatial_tokens": 196,
+    "temporal_roi_pool": true
   },
   "preprocessing": {
     "color_order": "RGB",
@@ -32,14 +33,21 @@
     ],
     "center_crop_size": null,
     "sample_interval_seconds": 0.13333333333333333,
-    "roi_frame_index": 8
+    "roi_frame_index": 8,
+    "startup_edge_padding": true,
+    "startup_interaction_samples": 4,
+    "startup_midpoint_recovery": true
   },
   "inference": {
-    "activation": "sigmoid"
+    "activation": "sigmoid",
+    "recent_roi_support": true,
+    "early_interaction_recheck": true,
+    "recovered_fall_recheck": true
   },
   "execution": {
-    "intra_op_num_threads": 4,
+    "intra_op_num_threads": 8,
     "inter_op_num_threads": 1,
+    "dynamic_block_base": 4,
     "allow_spinning": false
   },
   "references": [

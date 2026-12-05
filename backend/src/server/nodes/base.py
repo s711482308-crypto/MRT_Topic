@@ -41,12 +41,15 @@ class NodeConfig(BaseModel):
 class NodeContext:
     """Explicit job resources; source observations are supplied through ports."""
 
-    def __init__(self, settings, confidence=None, frame_stride=2, resource_root=None):
+    def __init__(self, settings, confidence=None, frame_stride=2, resource_root=None, *, source_count: int | None = None,
+                 source_progress=None):
         self.settings = settings
         self.confidence = settings.default_confidence if confidence is None else confidence
         self.frame_stride = frame_stride
         self.device = settings.device
         self.resource_root = Path(resource_root) if resource_root is not None else None
+        self.source_count = source_count
+        self.source_progress = source_progress
 
     def asset_path(self, value: str) -> Path:
         """Resolve one portable resource name inside this node's bound package."""
@@ -111,6 +114,11 @@ class WorkflowNode(ABC, Generic[InputT, OutputT]):
     def required_inputs(cls, connections=None):
         nominal = tuple(cls.input_ports) if cls.required_input_ports is None else cls.required_input_ports
         return set(nominal) | (set(cls.required_if_connected_input_ports) & set(connections or ()))
+
+    @classmethod
+    def capabilities_for(cls, config: NodeConfig) -> tuple[str, ...]:
+        """Return runtime capabilities for this validated configuration."""
+        return cls.capabilities
 
     def __call__(self, data: InputT) -> OutputT:
         """Run typed computation independently of graph routing and resource ownership."""

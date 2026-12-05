@@ -1,4 +1,4 @@
-"""Detection-box geometry and optical flow, independent of inference scheduling."""
+"""Detection-box geometry and optical flow."""
 
 import math
 from dataclasses import dataclass, replace
@@ -34,7 +34,7 @@ class MotionGeometry:
             points = self._features(source.gray, bbox)
             # Same-frame detections need no motion estimate. If propagation is
             # later required, warp rejects boxes without enough valid features.
-            boxes.append(MotionBox(item.label, item.confidence, bbox, source.timestamp, points))
+            boxes.append(MotionBox(item.label, item.confidence, bbox, source.timestamp, points, item.recovered))
         return boxes
 
     def _features(self, gray, bbox):

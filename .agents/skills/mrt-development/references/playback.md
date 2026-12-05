@@ -1,6 +1,8 @@
 # 播放與逐幀對齊
 
-- `server/media/PlaybackClock` 擁有 deadline、RTP PTS 與遲到重定位；native 維持來源節奏，adaptive 只改呈現排程，不改來源／擷取時間與 Re-ID 時鐘。
+- 影片以解碼器回報的逐幀呈現時間扣除首幀時間。缺值、重複或倒退時按標稱 FPS 補進，播放跳至保留段時依原檔幀序定位，掃描可取消。
+
+- [PlaybackClock](../../../../backend/src/server/media/playback_clock.py) 擁有 deadline、RTP PTS 與遲到重定位；native 維持來源節奏，adaptive 只改呈現排程，不改來源／擷取時間與 Re-ID 時鐘。
 - adaptive 以一完整段起播／恢復，依可持續供應平順調速；下一段期限前 ready 不重置時鐘／誤報緩衝，尾段不突然加速。速率計入取得輸入／分析，排除 metadata 發布及 timeline 容量等待，不從生命週期平均 processing_fps 反推。
 - 只播完整分析段、保留全部影格；缺段如實緩衝，不靠舊畫面、略幀或無界佇列製造 FPS。預取與 consumer 游標規則見 [生命週期](runtime-lifecycle.md#擷取分析與呈現)。
 - 快照的播放模式／倍率變動即使沒有新影格也須推送；前端顯示實測 FPS，不另設播放時鐘，尚無有效量測顯示「—」。

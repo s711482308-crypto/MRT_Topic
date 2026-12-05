@@ -1,4 +1,3 @@
-
 # MRT 後端
 
 模組及交易以 [架構邊界](architecture.md) 為準，工作交互見 [生命週期](runtime-lifecycle.md)，節點擴充介面見 [SDK](node-sdk.md)。
@@ -11,8 +10,8 @@
 
 ## 來源接入與鏡頭探測
 
-新增來源與鏡頭連接屬於後端來源流程。由 [來源 API](../../../../backend/src/server/api/sources.py) 接收請求，[WorkbenchService](../../../../backend/src/server/services/workbench.py) 先驗證名稱與裝置／URI，再呼叫 [camera_probe](../../../../backend/src/server/input/camera_probe.py)；確認能開啟並讀取首幀後，才交 [SourceStore](../../../../backend/src/server/services/sources/catalog.py) 保存來源描述。查詢來源清單不應開啟鏡頭，讀取失敗時也不應增加來源記錄。
+[來源 API](../../../../backend/src/server/api/sources.py) 將請求交給 [WorkbenchService](../../../../backend/src/server/services/workbench.py)。服務先驗證名稱與裝置／URI，再由 [camera_probe](../../../../backend/src/server/input/camera_probe.py) 嘗試開啟鏡頭和讀取首幀。只有成功時才由 [SourceStore](../../../../backend/src/server/services/sources/catalog.py) 保存來源描述。查詢來源清單不開鏡頭。
 
-探測在使用專案 Python `-I` 的隔離程序內進行，沿用既有 deadline 與無視窗設定；成功與失敗都釋放 capture，不保存首幀或啟動分析。修改時先選 [test_camera_probe.py](../../../../backend/tests/test_camera_probe.py)，核對開啟／讀取失敗、釋放時機、子程序參數與卡住的 driver 等受控情境。這些替身回歸不需要啟動真鏡頭；需要驗證實體裝置或網路時，再明確安排相應整合案例。
+探測以專案 Python 的 `-I` 模式在有期限的無視窗程序中執行。成功與失敗都要釋放 capture，首幀只供檢查。往後的擷取狀態由各工作回報。修改時以[鏡頭探測測試](../../../../backend/tests/test_camera_probe.py)核對開啟與讀取失敗、資源釋放、子程序參數及驅動程式逾時。實體裝置與網路連線可另作整合驗證。
 
-刪除來源仍由 workbench 檢查使用中工作及媒體租用，不能直接刪來源目錄繞過保護。若問題是「鏡頭已成功加入，但播放影格／疊框錯位」，改沿 [播放指引](playback.md) 的時鐘、metadata 與 decoder 讀取路徑定位；不將它當成新增來源探測問題。單檔命令與擴大回歸的條件見 [操作指引](operations.md#開發檢查)。
+刪除來源時，workbench 先檢查使用中的工作及媒體租用。已成功加入的鏡頭若出現疊框錯位，依[播放指引](playback.md)檢查時鐘、metadata 與解碼器。測試命令見[開發檢查](operations.md#開發檢查)。

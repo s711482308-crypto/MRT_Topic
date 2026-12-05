@@ -6,6 +6,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from ...core.config import DEFAULT_PLAYBACK, PLAYBACK_PACING_MODES
 from ...input.video import FileFrameReader
 from ...types.runs import TERMINAL_STATES
 from ...types.stream import FramePacket, InputOpened
@@ -15,14 +16,15 @@ from .timeline import AnalysisTimeline
 
 class Run:
     def __init__(self, source: dict, confidence: float, frame_stride: int, *,
-                 segment_seconds: float = 2.0, ready_segments: int = 2,
-                 prebuffer_segments: int = 2,
-                 pacing: str = "native",
-                 metadata_limit_bytes: int = 256 * 1024 * 1024,
+                 segment_seconds: float = DEFAULT_PLAYBACK.segment_seconds,
+                 ready_segments: int = DEFAULT_PLAYBACK.ready_segments,
+                 prebuffer_segments: int = DEFAULT_PLAYBACK.prebuffer_segments,
+                 pacing: str = DEFAULT_PLAYBACK.pacing,
+                 metadata_limit_bytes: int = DEFAULT_PLAYBACK.metadata_limit_bytes,
                  tracking_group_id: str | None = None):
         if type(prebuffer_segments) is not int or not 1 <= prebuffer_segments <= ready_segments:
             raise ValueError("Playback prebuffer must fit within ready segment capacity")
-        if not isinstance(pacing, str) or pacing not in {"native", "adaptive"}:
+        if not isinstance(pacing, str) or pacing not in PLAYBACK_PACING_MODES:
             raise ValueError("Playback pacing must be native or adaptive")
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
@@ -78,10 +80,13 @@ class Run:
     def snapshot(self) -> dict:
         with self.lock:
             self._sync_playback()
-            return dict(deepcopy(self.data), events=deepcopy(list(self.events)),
-                        playback_cancelled=self.playback_cancel_event.is_set(),
-                        model_metrics=deepcopy(self.model_metrics),
-                        queue_depth=self.input_queue.qsize() if self.input_queue is not None else 0)
+            snapshot = dict(deepcopy(self.data), events=deepcopy(list(self.events)),
+                            playback_cancelled=self.playback_cancel_event.is_set(),
+                            model_metrics=deepcopy(self.model_metrics),
+                            queue_depth=self.input_queue.qsize() if self.input_queue is not None else 0)
+            if self.camera_input is not None:
+                snapshot["camera_storage"] = self.camera_input.storage_status(self.data["analysis_timestamp"])
+            return snapshot
 
     def input_opened(self, metadata: InputOpened):
         with self.lock:

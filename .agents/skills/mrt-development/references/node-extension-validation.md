@@ -16,7 +16,7 @@
 | --- | --- |
 | reload | 開著工作台後加套件，POST pipeline/reload 可見新 kind／文案；磁碟設定不變，不重啟／重建核心 |
 | Schema | 既有表單產生預設／型別／範圍／翻譯；公開 PUT 用有效 revision／其餘合法圖提交越界值，須 422 指對欄位，409／僅前端攔截不算 |
-| 接線／套用 | 探針在 outputs.analysis 祖先，保留 Re-ID features 與原端點；合法 PUT 保存後往返一致，reload 本身不換執行圖 |
+| 接線／套用 | 探針在 outputs.analysis 祖先，保留原圖的 features、actions 接線與分析端點；合法 PUT 保存後往返一致，reload 本身不換執行圖 |
 
 ## 執行與驗收
 

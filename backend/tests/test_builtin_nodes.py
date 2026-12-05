@@ -10,8 +10,14 @@ from unittest.mock import patch
 import numpy as np
 from server.components.manager import ComponentManager
 from server.core.config import Settings
-from server.nodes import ActionModel, DetectionModel, FrameInput, PersonFeatures
-from server.types.contracts import Detection
+from server.nodes import (
+    ActionModel,
+    DetectionModel,
+    FrameAnalysis,
+    FrameInput,
+    PersonFeatures,
+)
+from server.types.contracts import AnalysisResult, Detection
 from server.types.stream import FramePacket
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,7 +50,7 @@ class _DetectionResource(DetectionModel):
         self.detector.prepare()
 
     def predict(self, frame, *, confidence, labels):
-        return self.detector.detect(frame)
+        return [item for item in self.detector.detect(frame) if item.label in labels]
 
     def close(self):
         self.detector.close()
@@ -89,13 +95,21 @@ def image():
 
 
 class BuiltinNodeTests(unittest.TestCase):
-    def settings(self, *, output="identity", bypass_action=False):
+    def settings(self, *, output=None, bypass_action=False, bypass_reid=False):
         settings = Settings(root=ROOT)
         configuration = deepcopy(settings.pipeline)
-        configuration["workflow"]["outputs"]["analysis"] = {"node_id": output, "port": "analysis"}
-        if bypass_action:
-            policy = next(node for node in configuration["workflow"]["nodes"] if node["id"] == "policy")
+        workflow = configuration["workflow"]
+        if output is not None:
+            workflow["outputs"]["analysis"] = {"node_id": output, "port": "analysis"}
+        policy = next(node for node in workflow["nodes"] if node["id"] == "policy")
+        if bypass_action or bypass_reid:
             policy["connections"]["analysis"] = {"node_id": "associate", "port": "analysis"}
+            for node in workflow["nodes"]:
+                for edge in node["connections"].values():
+                    if edge == {"node_id": "local_ids", "port": "tracks"}:
+                        edge["node_id"] = "track"
+        if bypass_action:
+            policy["connections"].pop("actions")
         return settings.with_pipeline(configuration)
 
     def model_provider(self, manager, logic):
@@ -104,12 +118,27 @@ class BuiltinNodeTests(unittest.TestCase):
     def model_id(self, manager, logic):
         return manager.nodes[logic].connections["model"].node_id
 
+    def mock_detector(self, manager, logic, *detectors):
+        return patch.object(self.model_provider(manager, logic), "create_model",
+                            side_effect=[_DetectionResource(detector) for detector in detectors])
+
+    def test_person_detection_capability_follows_active_detection_labels(self):
+        settings = self.settings(bypass_action=True)
+        configuration = deepcopy(settings.pipeline)
+        nodes = {node["id"]: node for node in configuration["workflow"]["nodes"]}
+        nodes["track"]["connections"]["detections"]["node_id"] = "weapon_detect"
+        manager = ComponentManager(settings.with_pipeline(configuration))
+        self.assertNotIn("detect", manager.active_order)
+        self.assertNotIn("person_detection", manager.status_metadata()["capabilities"])
+
+        nodes["weapon_detect"]["config"]["labels"].append(" PERSON ")
+        manager = ComponentManager(settings.with_pipeline(configuration))
+        self.assertIn("person_detection", manager.status_metadata()["capabilities"])
+
     def test_model_prepare_failure_is_released_once_and_cannot_reopen_after_graph_cleanup(self):
         manager = ComponentManager(self.settings(output="policy", bypass_action=True))
         detector = _Detector([])
-        provider = self.model_provider(manager, "detect")
-        with patch.object(sys.modules[provider.__module__], "YoloModel",
-                          return_value=_DetectionResource(detector)) as factory, \
+        with self.mock_detector(manager, "detect", detector) as factory, \
                 patch.object(detector, "prepare", side_effect=RuntimeError("partial model setup")):
             analyzer = manager.create_analyzer(.35, 1)
             model_node = analyzer.nodes[self.model_id(manager, "detect")]
@@ -131,11 +160,9 @@ class BuiltinNodeTests(unittest.TestCase):
     def test_partial_logic_prepare_failure_closes_worker_once_and_preserves_model_ownership(self):
         manager = ComponentManager(self.settings(output="actions"))
         detector, actions, model = _Detector([[PERSON]]), _Actions([]), _ActionResource()
-        detection_module = sys.modules[self.model_provider(manager, "detect").__module__]
-        action_module = sys.modules[self.model_provider(manager, "actions").__module__]
         logic_module = sys.modules[manager.nodes["actions"].provider.__module__]
-        with patch.object(detection_module, "YoloModel", return_value=_DetectionResource(detector)), \
-                patch.object(action_module, "OnnxActionModel", return_value=model), \
+        with self.mock_detector(manager, "detect", detector), \
+                patch.object(self.model_provider(manager, "actions"), "create_model", return_value=model), \
                 patch.object(logic_module, "ActionAnalyzer", return_value=actions), \
                 patch.object(actions, "prepare", side_effect=RuntimeError("partial logic setup")), \
                 patch.object(model, "close", wraps=model.close) as close_model:
@@ -156,15 +183,29 @@ class BuiltinNodeTests(unittest.TestCase):
 
     def test_default_model_and_logic_graph_keeps_source_state_separate_and_matches_actual_osnet_features(self):
         manager = ComponentManager(self.settings())
-        self.assertEqual(len(manager.active_order), 10)
-        first_detector, second_detector = _Detector([[PERSON, KNIFE], [PERSON]]), _Detector([[PERSON]])
+        self.assertEqual(len(manager.active_order), 13)
+        self.assertEqual(manager.nodes["actions"].connections["analysis"].node_id, "local_ids")
+        self.assertEqual(manager.nodes["associate"].connections["tracks"].node_id, "local_ids")
+        self.assertEqual(manager.nodes["identity"].connections["features"].node_id, "local_ids")
+        self.assertEqual(manager.nodes["local_ids"].connections["features"].node_id, "reid")
+        self.assertEqual(manager.active_order[-1], "policy")
+        self.assertEqual(manager.nodes["detect"].config.labels, ["person"])
+        self.assertEqual(manager.nodes["weapon_detect"].config.labels, ["gun", "heavy-weapon", "knife"])
+        self.assertEqual(manager.status_metadata()["labels"], ["person", "gun", "heavy-weapon", "knife"])
+        self.assertEqual(manager.nodes["associate"].connections["objects"].node_id, "weapon_detect")
+        self.assertEqual(manager.status_metadata()["model_name"], "rtmdet-m-person.onnx")
+        self.assertEqual(manager.nodes[self.model_id(manager, "weapon_detect")].config.path, "best.pt")
+        self.assertTrue(manager.status_metadata()["model_available"])
+        people = (_Detector([[PERSON], [PERSON]]), _Detector([[PERSON]]))
+        gun = Detection("gun", (10, 25, 16, 35), .9)
+        weapons = (_Detector([[gun], []]), _Detector([[]]))
         first_actions, second_actions = _Actions([("ready", True), ("ready", False)]), _Actions([("ready", False)])
         job = manager.create_job()
         first = second = None
-        detector = iter((first_detector, second_detector))
         action = iter((first_actions, second_actions))
-        with patch.object(sys.modules[self.model_provider(manager, "detect").__module__], "YoloModel", side_effect=lambda *args, **kwargs: _DetectionResource(next(detector))), \
-                patch.object(sys.modules[self.model_provider(manager, "actions").__module__], "OnnxActionModel", side_effect=lambda *args, **kwargs: _ActionResource()), \
+        with self.mock_detector(manager, "detect", *people), \
+                self.mock_detector(manager, "weapon_detect", *weapons), \
+                patch.object(self.model_provider(manager, "actions"), "create_model", side_effect=_ActionResource), \
                 patch.object(sys.modules[manager.nodes["actions"].provider.__module__], "ActionAnalyzer", side_effect=lambda *args, **kwargs: next(action)):
             try:
                 first, second = job.create_analyzer(.35, 1), job.create_analyzer(.35, 1)
@@ -215,6 +256,7 @@ class BuiltinNodeTests(unittest.TestCase):
                 self.assertEqual(armed.alert_level, "extreme")
                 self.assertTrue(armed.persons[0]["holder"])
                 self.assertTrue(armed.persons[0]["violence"])
+                self.assertEqual(armed.objects[0]["label"], "gun")
                 self.assertEqual(armed.objects[0]["holder_global_id"], identifier)
                 self.assertEqual({event["kind"] for event in armed.events},
                                  {"weapon_detected", "holder_marked", "violence_detected"})
@@ -232,9 +274,12 @@ class BuiltinNodeTests(unittest.TestCase):
                 expected_frames = {("camera-a", 7, 0., 100., "group-a"),
                                    ("camera-b", 11, 20., 100.1, "group-a"),
                                    ("camera-a", 8, .1, 100.2, "group-a")}
-                self.assertEqual(Counter(identity for _, identity in traces), Counter({key: 7 for key in expected_frames}))
-                self.assertEqual(first_detector.calls, 2)
-                self.assertEqual(second_detector.calls, 1)
+                self.assertEqual(Counter(identity for _, identity in traces), Counter({key: 9 for key in expected_frames}))
+                for identity in expected_frames:
+                    kinds = [kind for kind, observed in traces if observed == identity]
+                    self.assertEqual(kinds[-1], "threat_events")
+                    self.assertIn("embedding_identity", kinds[:-1])
+                self.assertEqual([model.calls for model in (*people, *weapons)], [2, 1, 2, 1])
                 first_model = first.nodes[self.model_id(manager, "reid")].model
                 first.close()
                 self.assertIsNone(first_model._session)
@@ -247,17 +292,18 @@ class BuiltinNodeTests(unittest.TestCase):
                     second.close()
                 job.close()
         self.assertEqual(first.nodes["identity"].association.matcher._gallery, {})
-        self.assertEqual([model.closed for model in (first_detector, second_detector, first_actions, second_actions)], [1] * 4)
+        self.assertEqual([model.closed for model in (*people, *weapons, first_actions, second_actions)], [1] * 6)
 
     def test_action_unknown_retains_unknown_while_positive_signals_keep_policy_levels(self):
-        detector = _Detector([[PERSON], [PERSON], [PERSON], [PERSON, KNIFE], [PERSON], [PERSON, KNIFE], [PERSON]])
+        people = _Detector([[PERSON]])
+        weapons = _Detector([[], [], [], [KNIFE], [], [KNIFE], []])
         actions = _Actions([("warming_up", None), ("unconfigured", None), ("failed", None),
                             ("warming_up", None), ("warming_up", True), ("ready", True), ("ready", False)])
-        manager = ComponentManager(self.settings(output="policy"))
-        with patch.object(sys.modules[self.model_provider(manager, "detect").__module__], "YoloModel", return_value=_DetectionResource(detector)), \
-                patch.object(sys.modules[self.model_provider(manager, "actions").__module__], "OnnxActionModel", return_value=_ActionResource()), \
+        manager = ComponentManager(self.settings(bypass_reid=True))
+        with self.mock_detector(manager, "detect", people), self.mock_detector(manager, "weapon_detect", weapons), \
+                patch.object(self.model_provider(manager, "actions"), "create_model", return_value=_ActionResource()), \
                 patch.object(sys.modules[manager.nodes["actions"].provider.__module__], "ActionAnalyzer", return_value=actions), \
-                patch.object(sys.modules[self.model_provider(manager, "reid").__module__], "OnnxEmbeddingModel") as unused_reid:
+                patch.object(self.model_provider(manager, "reid"), "create_model") as unused_reid:
             analyzer = manager.create_analyzer(.35, 1)
             try:
                 analyzer.prepare()
@@ -270,14 +316,37 @@ class BuiltinNodeTests(unittest.TestCase):
             finally:
                 analyzer.close()
 
+    def test_policy_joins_action_fields_by_local_id_only_within_one_frame(self):
+        manager = ComponentManager(self.settings())
+        spec = manager.nodes["policy"]
+        policy = spec.provider(spec.config, manager.node_context(spec.provider))
+        frame = FrameInput(image(), 0., "camera-a")
+        other_frame = FrameInput(frame.frame, 0., "camera-b")
+        persons = [dict(id=1, holder=True, global_id=20), dict(id=2, holder=False, global_id=10)]
+        analysis = FrameAnalysis(frame, AnalysisResult(persons, [], "unknown", 0., weapon_detected=True))
+        actions = AnalysisResult([dict(id=2, action_label="Fight", violence=True, global_id=999),
+                                   dict(id=1, action_label="Normal", violence=False, holder=False)],
+                                  [], "unknown", 0., action={"state": "ready"})
+        with self.assertRaisesRegex(ValueError, "same source frame"):
+            policy.execute({"analysis": analysis, "actions": FrameAnalysis(other_frame, actions)})
+        result = policy.execute({"analysis": analysis, "actions": FrameAnalysis(frame, actions)})["analysis"].result
+        self.assertEqual(result.alert_level, "extreme")
+        self.assertTrue(result.persons[0]["holder"])
+        self.assertEqual([person["action_label"] for person in result.persons], ["Normal", "Fight"])
+        self.assertEqual([(event["id"], event["track_id"], event["global_id"]) for event in result.events],
+                         [(1, 1, 20), (2, 2, 10)])
+        self.assertNotIn("action_label", persons[0])
+
     def test_bypassing_action_and_reid_runs_only_connected_weapon_analysis(self):
-        detector = _Detector([[PERSON], [PERSON, KNIFE]])
+        people = _Detector([[PERSON]])
+        weapons = _Detector([[], [KNIFE]])
         manager = ComponentManager(self.settings(output="policy", bypass_action=True))
-        with patch.object(sys.modules[self.model_provider(manager, "detect").__module__], "YoloModel", return_value=_DetectionResource(detector)), \
-                patch.object(sys.modules[self.model_provider(manager, "actions").__module__], "OnnxActionModel", return_value=_ActionResource()), \
+        with self.mock_detector(manager, "detect", people), self.mock_detector(manager, "weapon_detect", weapons), \
+                patch.object(self.model_provider(manager, "actions"), "create_model", return_value=_ActionResource()), \
                 patch.object(sys.modules[manager.nodes["actions"].provider.__module__], "ActionAnalyzer") as unused_actions, \
-                patch.object(sys.modules[self.model_provider(manager, "reid").__module__], "OnnxEmbeddingModel") as unused_reid:
-            self.assertEqual(set(manager.active_order), {"detect", "track", "associate", "policy", self.model_id(manager, "detect")})
+                patch.object(self.model_provider(manager, "reid"), "create_model") as unused_reid:
+            self.assertEqual(set(manager.active_order), {"detect", "track", "associate", "policy", "weapon_detect",
+                                                         self.model_id(manager, "detect"), self.model_id(manager, "weapon_detect")})
             self.assertEqual(manager.status_metadata()["capabilities"], {"person_detection", "tracking", "holder_association"})
             analyzer = manager.create_analyzer(.35, 1)
             try:

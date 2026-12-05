@@ -4,9 +4,47 @@ import json
 import math
 import os
 from copy import copy, deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from functools import cached_property
 from pathlib import Path
+
+DEFAULT_CAMERA_RESERVE_MB = 512
+PLAYBACK_PACING_MODES = frozenset({"native", "adaptive"})
+
+
+@dataclass(frozen=True)
+class PlaybackSettings:
+    segment_seconds: float = 2.0
+    ready_segments: int = 2
+    prebuffer_segments: int = 2
+    pacing: str = "native"
+    metadata_limit_mb: int = 256
+
+    @property
+    def metadata_limit_bytes(self) -> int:
+        return self.metadata_limit_mb * 1024 * 1024
+
+    @classmethod
+    def from_config(cls, playback):
+        if not isinstance(playback, dict):
+            raise ValueError("playback settings must be a mapping")
+        settings = cls(**{field.name: playback[field.name] for field in fields(cls) if field.name in playback})
+        if not isinstance(settings.pacing, str) or settings.pacing not in PLAYBACK_PACING_MODES:
+            raise ValueError("playback.pacing must be native or adaptive")
+        seconds = settings.segment_seconds
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                or not math.isfinite(seconds) or seconds <= 0):
+            raise ValueError("playback.segment_seconds must be finite and positive")
+        for name in ("ready_segments", "prebuffer_segments", "metadata_limit_mb"):
+            value = getattr(settings, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"playback.{name} must be a positive integer")
+        if settings.prebuffer_segments > settings.ready_segments:
+            raise ValueError("playback.prebuffer_segments must not exceed ready_segments")
+        return settings
+
+
+DEFAULT_PLAYBACK = PlaybackSettings()
 
 
 @dataclass(frozen=True)
@@ -43,26 +81,10 @@ class Settings:
         capacity = data["input"].get("queue_capacity")
         if type(capacity) is not int or capacity < 1:
             raise ValueError("input.queue_capacity must be a positive integer")
-        tracking = data.get("tracking", {})
-        if (not isinstance(tracking, dict) or type(tracking.get("max_sources", 4)) is not int
-                or not 2 <= tracking.get("max_sources", 4) <= 4):
-            raise ValueError("tracking.max_sources must be an integer in 2..4")
-        playback = data.get("playback", {})
-        if not isinstance(playback, dict):
-            raise ValueError("playback settings must be a mapping")
-        pacing = playback.get("pacing", "native")
-        if not isinstance(pacing, str) or pacing not in {"native", "adaptive"}:
-            raise ValueError("playback.pacing must be native or adaptive")
-        seconds = playback.get("segment_seconds", 2.0)
-        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
-                or not math.isfinite(seconds) or seconds <= 0):
-            raise ValueError("playback.segment_seconds must be finite and positive")
-        for name, default in (("ready_segments", 2), ("prebuffer_segments", 2), ("metadata_limit_mb", 256)):
-            value = playback.get(name, default)
-            if type(value) is not int or value < 1:
-                raise ValueError(f"playback.{name} must be a positive integer")
-        if playback.get("prebuffer_segments", 2) > playback.get("ready_segments", 2):
-            raise ValueError("playback.prebuffer_segments must not exceed ready_segments")
+        reserve = data["input"].get("camera_reserve_mb", DEFAULT_CAMERA_RESERVE_MB)
+        if type(reserve) is not int or reserve < 1:
+            raise ValueError("input.camera_reserve_mb must be a positive integer")
+        PlaybackSettings.from_config(data.get("playback", {}))
         defaults = data.get("defaults")
         if not isinstance(defaults, dict):
             raise ValueError("defaults settings are required")
@@ -85,12 +107,21 @@ class Settings:
         data = self._validate_pipeline(deepcopy(configuration))
         candidate = copy(self)
         candidate.__dict__["pipeline"] = data
+        candidate.__dict__.pop("playback", None)
         object.__setattr__(candidate, "input_queue_capacity", data["input"]["queue_capacity"])
         return candidate
 
     @property
     def runtime_path(self) -> Path:
         return self.root / "assets" / "backend"
+
+    @property
+    def camera_reserve_mb(self) -> int:
+        return self.pipeline["input"].get("camera_reserve_mb", DEFAULT_CAMERA_RESERVE_MB)
+
+    @cached_property
+    def playback(self) -> PlaybackSettings:
+        return PlaybackSettings.from_config(self.pipeline.get("playback", {}))
 
     @property
     def default_confidence(self) -> float:

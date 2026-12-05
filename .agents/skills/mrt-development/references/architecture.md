@@ -10,11 +10,11 @@
 - 具體演算法與資源留在 `nodes/<package>`，套件只交換公開契約；底層不依賴 HTTP 請求型別。
 - `input` 擁有擷取、解碼、原始片段與租用；`media` 擁有播放、Peer、精確 metadata，不執行推論。前端狀態歸屬見 [前端](frontend.md)。
 
-## 鏡頭連接與加入
-
-[來源 API](../../../../backend/src/server/api/sources.py) 經 workbench 驗證描述，再由 [camera_probe](../../../../backend/src/server/input/camera_probe.py) 以專案 Python `-I` 隔離程序讀取首幀。成功才保存 catalog；失敗清單不變。兩條路徑都釋放 capture，不分析／保存影格；查來源清單不能開鏡頭。
+鏡頭接入的交易與測試見[後端來源探測](backend.md#來源與鏡頭探測)。
 
 ## 設定與目錄交易
+
+- 冷啟動若已存流程圖無法編譯，狀態的 `pipeline_error` 提供 code、detail，畫布仍可讀取草稿與 revision。開始分析回 503，套用有效圖後恢復。
 
 - GET 保留未知／無效草稿供修復，不寫檔、不建模型。revision 取自磁碟原設定，不能依顯示正規化結果計算。
 - PUT 在 admission 鎖內檢查沒有執行中工作、revision、Schema、資源邊界及整張 DAG；全通過才原子保存／替換後續編譯器。失敗保留原設定、圖及既有結果。
@@ -24,9 +24,7 @@
 
 只建立 `outputs.analysis` 的祖先，每節點每影格最多執行一次；缺值只跳過必要後代，無結果回報未知。輸入／輸出與 provenance 依 [SDK](node-sdk.md)。
 
-## 工作生命週期
-
-改啟停、scope 或資料保留時讀 [生命週期](runtime-lifecycle.md)。
+離線追蹤評測選擇供應持有人節點的 `tracks` 接點，重用圖編譯、執行、型別驗證與工作釋放，並沿用影片解碼的逐幀來源時間。計分留在評測工具。
 
 ## 擴充時修改哪一層
 

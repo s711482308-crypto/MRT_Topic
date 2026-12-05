@@ -1,6 +1,5 @@
 """In-memory analyzed runs, media ownership and channel fakes shared by transport tests."""
 
-import asyncio
 import json
 import threading
 from copy import deepcopy
@@ -76,34 +75,6 @@ class RunRegistry:
         if self.run is None:
             raise ServiceError("run_not_found", 404)
         return self.run
-
-
-class SnapshotSocket:
-    def __init__(self):
-        self.sent = []
-        self.accepted = False
-        self.closed = None
-        self.disconnected = asyncio.Event()
-
-    async def accept(self):
-        self.accepted = True
-
-    async def send_json(self, value):
-        self.sent.append(value)
-
-    async def receive(self):
-        await self.disconnected.wait()
-        return {"type": "websocket.disconnect"}
-
-    async def close(self, code):
-        self.closed = code
-
-    async def wait_sent(self, count):
-        deadline = asyncio.get_running_loop().time() + 1
-        while len(self.sent) < count:
-            if asyncio.get_running_loop().time() >= deadline:
-                raise TimeoutError("Expected snapshot was not delivered")
-            await asyncio.sleep(.005)
 
 
 class MetadataChannel:

@@ -1,5 +1,14 @@
 import { canonicalAlertLevel } from "../../../shared/status";
+import { setAttribute, setHidden, setText } from "../../../shared/dom";
 import type { FrameMetadata, OverlayStyle, OverlayTranslate } from "../domain/types";
+
+export function showFrameAlert(badge: HTMLElement, value: unknown, t: OverlayTranslate): void {
+  const level = canonicalAlertLevel(value);
+  const key = level === "extreme" ? "levelExtreme" : level === "alert" ? "levelAlert" : null;
+  setHidden(badge, !key);
+  setAttribute(badge, "data-level", key ? level : null);
+  setText(badge, key ? t(key) : "");
+}
 
 export class AnalysisOverlay {
   private lastFrame: FrameMetadata | null = null;

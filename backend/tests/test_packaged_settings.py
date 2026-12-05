@@ -47,7 +47,8 @@ class PackagedNodeConfigTests(unittest.TestCase):
         self.configuration = {
             "input": {"queue_capacity": 3}, "defaults": {"confidence": .35, "device": "cpu"},
             "node_providers": [f"{__name__}:SceneNode", "nodes.threat_events.node:ThreatEventsNode",
-                               "nodes.yolo_detection.node:YoloDetectionNode"],
+                               "nodes.object_detection.node:ObjectDetectionNode",
+                               "nodes.yolo_detection.model_node:YoloModelNode"],
             "workflow": {"nodes": [
                 {"id": "scene", "kind": SceneNode.kind,
                  "connections": {"frame": {"node_id": None, "port": "frame"}}},
@@ -106,18 +107,20 @@ class PackagedNodeConfigTests(unittest.TestCase):
                 finally:
                     analyzer.close()
 
-    def test_blank_yolo_labels_are_rejected_during_apply_without_loading_model(self):
+    def test_blank_detection_labels_are_rejected_during_apply_without_loading_model(self):
         current = self.client.get("/api/pipeline").json()
         before = self.path.read_bytes()
-        with patch("nodes.yolo_detection.detector.YoloDetector.__init__",
+        with patch("nodes.object_detection.detector.ObjectDetector.__init__",
                    side_effect=AssertionError("Detector must not be constructed during validation")) as constructor:
             for labels in ([""], [" "], ["person", "\t"]):
                 with self.subTest(labels=labels):
                     invalid = deepcopy(self.configuration)
                     invalid["workflow"]["nodes"].append({
-                        "id": "detection", "kind": "yolo_detection",
-                        "config": {"model_path": "unused.pt", "labels": labels},
-                        "connections": {"frame": {"node_id": None, "port": "frame"}}})
+                        "id": "detector_model", "kind": "yolo_model", "config": {"path": "unused.pt"}})
+                    invalid["workflow"]["nodes"].append({
+                        "id": "detection", "kind": "object_detection", "config": {"labels": labels},
+                        "connections": {"frame": {"node_id": None, "port": "frame"},
+                                        "model": {"node_id": "detector_model", "port": "model"}}})
                     response = self.client.put("/api/pipeline", json=dict(configuration=invalid,
                                                                           revision=current["revision"]))
                     self.assertEqual(response.status_code, 422, response.text)

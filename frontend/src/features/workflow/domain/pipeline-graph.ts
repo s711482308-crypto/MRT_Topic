@@ -2,6 +2,47 @@ import type { JsonObject, JsonValue, NodeDescriptor, OutputPortDescriptor, Pipel
 import { isObject, schemaIssues } from "./schema";
 export { isObject } from "./schema";
 
+/** The wire format defaults omitted per-node settings and inputs to empty objects. */
+export function readWorkflowConfiguration(configuration: JsonObject): JsonObject;
+export function readWorkflowConfiguration(configuration: JsonValue): JsonValue;
+export function readWorkflowConfiguration(configuration: JsonValue): JsonValue {
+  if (!isObject(configuration)) return configuration;
+  const workflow = configuration.workflow;
+  if (!isObject(workflow) || !Array.isArray(workflow.nodes)) return configuration;
+  return { ...configuration, workflow: { ...workflow, nodes: workflow.nodes.map((node) =>
+    isObject(node) ? { config: {}, connections: {}, ...node } : node) } };
+}
+
+function isConnection(value: JsonValue): boolean {
+  return isObject(value) && (value.node_id === null || typeof value.node_id === "string") && typeof value.port === "string";
+}
+
+/** Report shapes the visual graph cannot edit. Leave those values in the raw draft. */
+export function workflowStructureIssue(configuration: JsonValue): string | null {
+  if (!isObject(configuration)) return "configuration";
+  const workflow = configuration.workflow;
+  if (!isObject(workflow)) return "workflow";
+  if (!Array.isArray(workflow.nodes)) return "workflow.nodes";
+  for (const [index, node] of workflow.nodes.entries()) {
+    const path = `workflow.nodes[${index}]`;
+    if (!isObject(node)) return path;
+    if (typeof node.id !== "string" || !node.id) return `${path}.id`;
+    if (typeof node.kind !== "string" || !node.kind) return `${path}.kind`;
+    if (!isObject(node.config)) return `${path}.config`;
+    if (!isObject(node.connections)) return `${path}.connections`;
+    for (const [input, edge] of Object.entries(node.connections)) {
+      if (!isConnection(edge)) return `${path}.connections.${input}`;
+    }
+  }
+  if (workflow.outputs !== undefined) {
+    if (!isObject(workflow.outputs)) return "workflow.outputs";
+    for (const [name, edge] of Object.entries(workflow.outputs)) {
+      if (!isConnection(edge)) return `workflow.outputs.${name}`;
+    }
+  }
+  return null;
+}
+
 export function workflowSpec(configuration: JsonObject): WorkflowSpec {
   const workflow = configuration.workflow;
   return isObject(workflow) && Array.isArray(workflow.nodes) ? workflow as unknown as WorkflowSpec : { nodes: [], outputs: {} };
@@ -80,8 +121,23 @@ export function setAnalysisOutput(configuration: JsonObject, edge: PortConnectio
   return withWorkflow(configuration, workflow);
 }
 
-/** Infer the runnable analysis tail from declared data types and actual edges. */
-function terminalAnalysis(configuration: JsonObject, catalog: readonly NodeDescriptor[], roots: readonly OutputPortDescriptor[]): { candidates: PortConnection[]; selected: PortConnection | null } {
+const analysisPort = (port: OutputPortDescriptor): boolean => port.is_analysis ?? port.type === "FrameAnalysis";
+
+export function analysisOutputs(configuration: JsonObject, catalog: readonly NodeDescriptor[], roots: readonly OutputPortDescriptor[]): PortConnection[] {
+  const nodes = new Map(pipelineNodes(configuration).map((node) => [node.id, node]));
+  const kinds = new Map(catalog.map((descriptor) => [descriptor.kind, descriptor]));
+  function receivesFrame(id: string, seen = new Set<string>()): boolean {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return Object.values(nodes.get(id)?.connections ?? {}).some((edge) => edge.node_id === null
+      ? roots.some((port) => port.name === edge.port && port.type === "FrameInput") : receivesFrame(edge.node_id, seen));
+  }
+  return [...nodes.values()].filter((node) => receivesFrame(node.id)).flatMap((node) => (kinds.get(node.kind)?.output_ports ?? [])
+    .filter(analysisPort).map((port) => ({ node_id: node.id, port: port.name })));
+}
+
+/** Infer a runnable tail only for a workflow that has no explicit output. */
+export function terminalAnalysis(configuration: JsonObject, catalog: readonly NodeDescriptor[], roots: readonly OutputPortDescriptor[]): PortConnection[] {
   const workflow = workflowSpec(configuration), nodes = new Map(workflow.nodes.map((node) => [node.id, node]));
   const kinds = new Map(catalog.map((descriptor) => [descriptor.kind, descriptor]));
   const complete = new Map<string, boolean>(), visiting = new Set<string>();
@@ -99,20 +155,9 @@ function terminalAnalysis(configuration: JsonObject, catalog: readonly NodeDescr
     }
     visiting.delete(id); complete.set(id, valid); return valid;
   };
-  const frameAncestors = new Map<string, boolean>();
-  const receivesFrame = (id: string, seen = new Set<string>()): boolean => {
-    if (frameAncestors.has(id)) return frameAncestors.get(id)!;
-    if (seen.has(id)) return false;
-    seen.add(id);
-    const connected = Object.values(nodes.get(id)?.connections ?? {}).some((edge) => edge.node_id === null
-      ? roots.some((port) => port.name === edge.port && port.type === "FrameInput")
-      : receivesFrame(edge.node_id, seen));
-    frameAncestors.set(id, connected);
-    return connected;
-  };
   const active = workflow.nodes.filter((node) => ready(node.id));
-  const analysisNodes = new Set(active.filter((node) => receivesFrame(node.id)
-    && kinds.get(node.kind)?.output_ports.some((port) => port.type === "FrameAnalysis")).map((node) => node.id));
+  const outputs = analysisOutputs(configuration, catalog, roots).filter((edge) => edge.node_id !== null && ready(edge.node_id));
+  const analysisNodes = new Set(outputs.map((edge) => edge.node_id));
   const consumers = new Map<string, WorkflowNode[]>();
   const key = (edge: PortConnection): string => JSON.stringify([edge.node_id, edge.port]);
   for (const node of active) for (const edge of Object.values(node.connections)) {
@@ -127,23 +172,17 @@ function terminalAnalysis(configuration: JsonObject, catalog: readonly NodeDescr
     }
     return false;
   };
-  const candidates = active.filter((node) => analysisNodes.has(node.id)).flatMap((node) => (kinds.get(node.kind)?.output_ports ?? [])
-    .filter((port) => port.type === "FrameAnalysis")
-    .map((port) => ({ node_id: node.id, port: port.name }))
-    .filter((edge) => !hasAnalysisDescendant(edge)));
-  const previous = workflow.outputs?.analysis;
-  const selected = candidates.length === 1 ? candidates[0]
-    : candidates.find((edge) => edge.node_id === previous?.node_id && edge.port === previous.port) ?? null;
-  return { candidates, selected };
+  return outputs.filter((edge) => !hasAnalysisDescendant(edge));
 }
 
 export function normalizeAnalysisOutput(configuration: JsonObject, catalog: readonly NodeDescriptor[], roots: readonly OutputPortDescriptor[] = [{ name: "frame", type: "FrameInput" }]): JsonObject {
-  const { selected } = terminalAnalysis(configuration, catalog, roots), previous = workflowSpec(configuration).outputs?.analysis;
-  if (selected?.node_id === previous?.node_id && selected?.port === previous?.port) return configuration;
-  if (!selected && !previous) return configuration;
-  return setAnalysisOutput(configuration, selected);
+  if (workflowSpec(configuration).outputs?.analysis) return configuration;
+  const candidates = terminalAnalysis(configuration, catalog, roots);
+  return candidates.length === 1 ? setAnalysisOutput(configuration, candidates[0]) : configuration;
 }
 export function pipelineIssues(configuration: JsonObject, catalog: readonly NodeDescriptor[], roots: readonly OutputPortDescriptor[] = [{ name: "frame", type: "FrameInput" }]): PipelineIssue[] {
+  const invalidPath = workflowStructureIssue(configuration);
+  if (invalidPath) return [{ key: "pipelineInvalidWorkflowShape", node: "", path: invalidPath }];
   const workflow = workflowSpec(configuration), result: PipelineIssue[] = [], identifiers = new Set<string>();
   for (const node of workflow.nodes) {
     if (identifiers.has(node.id)) result.push({ key: "pipelineDuplicateRole", node: node.id });
@@ -154,8 +193,15 @@ export function pipelineIssues(configuration: JsonObject, catalog: readonly Node
     for (const [input, edge] of Object.entries(node.connections)) { const key = connectionIssue(configuration, catalog, roots, edge, node.id, input); if (key) result.push({ key, node: node.id, input }); }
     for (const issue of schemaIssues(node.config, descriptor.config_schema)) result.push({ ...issue, node: node.id });
   }
-  const analysis = terminalAnalysis(configuration, catalog, roots);
-  if (!analysis.selected) result.push({ key: analysis.candidates.length > 1 ? "pipelineAnalysisFlowAmbiguous" : "pipelineAnalysisFlowRequired", node: "" });
+  const selected = workflow.outputs?.analysis;
+  if (selected) {
+    if (!analysisOutputs(configuration, catalog, roots).some((edge) => edge.node_id === selected.node_id && edge.port === selected.port)) {
+      result.push({ key: "pipelineAnalysisOutputUnavailable", node: "" });
+    }
+  } else {
+    const candidates = terminalAnalysis(configuration, catalog, roots);
+    if (candidates.length !== 1) result.push({ key: candidates.length ? "pipelineAnalysisFlowAmbiguous" : "pipelineAnalysisFlowRequired", node: "" });
+  }
   return result;
 }
 export function replaceNodeKind(configuration: JsonObject, id: string, descriptor: NodeDescriptor, catalog: readonly NodeDescriptor[], roots: readonly OutputPortDescriptor[]): JsonObject {
@@ -166,7 +212,5 @@ export function replaceNodeKind(configuration: JsonObject, id: string, descripto
   let next = putNode(configuration, { ...node, kind: descriptor.kind, config, connections: {} });
   for (const [input, edge] of Object.entries(node.connections)) if (!connectionIssue(next, catalog, roots, edge, id, input)) next = connectNodes(next, catalog, roots, edge, id, input);
   for (const current of pipelineNodes(next)) for (const [input, edge] of Object.entries(current.connections)) if (edge.node_id === id && connectionIssue(next, catalog, roots, edge, current.id, input)) next = disconnectNode(next, current.id, input);
-  const analysis = workflowSpec(next).outputs?.analysis;
-  if (analysis && !["FrameAnalysis"].includes(outputType(next, catalog, roots, analysis) ?? "")) next = setAnalysisOutput(next, null);
   return next;
 }

@@ -1,14 +1,21 @@
 """Input backpressure, ordering and resource ownership without file outputs."""
 
 import queue
+import tempfile
 import threading
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
+import av
 import numpy as np
 from server.input.video import VideoProducer
+from server.services.runs.consumer import RunConsumer
+from server.services.runs.session import Run
+from server.types.contracts import AnalysisResult
 from server.types.stream import FramePacket, InputComplete, InputOpened
+from server.utils.video import probe_video
 
 
 class FakeCapture:
@@ -27,6 +34,9 @@ class FakeCapture:
 
     def isOpened(self):
         return self.opened
+
+    def get(self, property_id):
+        return 0.0
 
     def read(self):
         self.read_count += 1
@@ -92,6 +102,14 @@ class InputProducerTests(unittest.TestCase):
         self.assertEqual([int(item.frame[0, 0, 0]) for item in frames], list(range(7)))
         self.assertEqual(packets[-1], InputComplete(frame_count=7))
         self.assertTrue(capture.released)
+
+    def test_missing_duplicate_and_backward_positions_bridge_from_last_valid_pts(self):
+        capture = FakeCapture(count=7)
+        positions = iter([1000, 1040, 1240, float("nan"), 1240, 1200, 1600])
+        capture.get = lambda _: next(positions)
+        producer, output, _ = self.producer(capture, fps=25)
+        timestamps = [item.timestamp for item in self.collect(producer, output)[:-1]]
+        np.testing.assert_allclose(timestamps, [0, .04, .24, .28, .32, .36, .60])
 
     def test_full_queue_applies_backpressure_and_cancellation_releases_capture(self):
         capture = FakeCapture(count=100)
@@ -214,6 +232,62 @@ class InputProducerTests(unittest.TestCase):
         self.assertFalse(producer.is_alive())
         self.assertTrue(producer.done_event.is_set())
         self.assertEqual(output.get_nowait(), InputComplete(0, "invalid_video"))
+
+
+class VariableFrameRateTests(unittest.TestCase):
+    @staticmethod
+    def write_clip(path, times):
+        with av.open(str(path), "w") as container:
+            stream = container.add_stream("mpeg4", rate=25)
+            stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+            stream.codec_context.time_base = Fraction(1, 1000)
+            stream.codec_context.gop_size = 5
+            for index, timestamp in enumerate(times):
+                image = np.full((48, 64, 3), index * 3, dtype=np.uint8)
+                frame = av.VideoFrame.from_ndarray(image, format="bgr24")
+                frame.pts, frame.time_base = timestamp, Fraction(1, 1000)
+                for packet in stream.encode(frame):
+                    container.mux(packet)
+            for packet in stream.encode():
+                container.mux(packet)
+
+    def test_file_pts_drive_analysis_and_late_viewers_get_the_matching_pixels(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        times = [1000 + index * 40 + (8000 if index >= 15 else 0) for index in range(50)]
+        for extension in ("mp4", "mkv"):
+            with self.subTest(extension=extension):
+                path = Path(directory.name) / f"vfr.{extension}"
+                self.write_clip(path, times)
+                source = dict(probe_video(path), id="vfr", kind="video")
+                if extension == "mkv":
+                    self.assertIsNone(source["total_frames"])
+                    # A pre-upgrade catalog can have an FPS-derived estimate.
+                    source["total_frames"] = 250
+                observed, pixels = [], []
+
+                class Analyzer:
+                    def analyze(self, image, timestamp):
+                        observed.append(timestamp)
+                        pixels.append(image[0, 0].copy())
+                        return AnalysisResult([], [], "normal", timestamp)
+
+                run = Run(source, .5, 1, segment_seconds=300)
+                run.data["queue_capacity"] = 1
+                run.playback_target = path
+                RunConsumer(lambda **options: Analyzer()).process(run, source, path)
+                self.assertEqual(run.snapshot()["state"], "completed", run.snapshot()["error"])
+                self.assertEqual(run.snapshot()["total_frames"], len(times))
+                expected = [(value - times[0]) / 1000 for value in times]
+                np.testing.assert_allclose(observed, expected)
+                np.testing.assert_allclose([run.metadata_for(i + 1)["source_timestamp"] for i in range(len(times))],
+                                           expected)
+                reader = run.open_playback_reader()
+                try:
+                    for sequence in (12, 13, 41, 42, 9, 50):
+                        np.testing.assert_array_equal(reader.read(sequence)[0, 0], pixels[sequence - 1])
+                finally:
+                    reader.close()
 
 
 class CaptureFactoryTests(unittest.TestCase):

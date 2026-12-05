@@ -1,10 +1,16 @@
-"""RAM segments remain complete, bounded, immutable and safe under playback."""
+"""Verify segmented analysis metadata, playback retention, and backpressure."""
 
 import threading
 import unittest
 
+import numpy as np
 from server.core.errors import RunError
+from server.services.runs.session import Run
 from server.services.runs.timeline import AnalysisTimeline
+from server.types.contracts import AnalysisResult
+from server.types.stream import (
+    FramePacket,
+)
 
 
 def metadata(sequence):
@@ -234,3 +240,49 @@ class TimelineTests(unittest.TestCase):
         empty.advance("viewer", 0)
         with self.assertRaises(ValueError):
             empty.advance("viewer", 1)
+
+
+class FrameMetadataTests(unittest.TestCase):
+    def test_camera_chunk_metadata_is_immutable_and_hidden_until_its_boundary(self):
+        run = Run(dict(id="source", kind="camera", fps=None, total_frames=None), .35, 1)
+        first = FramePacket(0, 0, np.zeros((4, 8, 3), dtype=np.uint8))
+        newer = FramePacket(1, .5, np.ones((8, 16, 3), dtype=np.uint8))
+        person = dict(id=7, bbox=[1, 1, 4, 3], confidence=.9)
+        result = AnalysisResult([person], [], "normal", 0, action={"labels": {1: "Fight"}})
+        run.publish_analysis(first, result)
+        self.assertIsNone(run.metadata_for(1))
+        run.finish_segment(1)
+        saved = run.metadata_for(1)
+        self.assertEqual((saved["width"], saved["height"]), (8, 4))
+        self.assertFalse(run.snapshot()["playback_ready"])
+        person["bbox"][0] = 99
+        result.action["labels"][1] = "Changed"
+        saved["persons"][0]["bbox"][0] = 88
+        self.assertEqual(run.metadata_for(1)["persons"][0]["bbox"][0], 1)
+        self.assertEqual(run.metadata_for(1)["action"]["labels"]["1"], "Fight")
+        run.publish_analysis(newer, AnalysisResult([], [], "normal", .5))
+        self.assertIsNone(run.metadata_for(2))
+        run.finish_segment(2)
+        self.assertTrue(run.snapshot()["playback_ready"])
+        self.assertEqual(run.metadata_for(2)["source_timestamp"], .5)
+        self.assertEqual(run.metadata_for(2)["width"], 16)
+
+    def test_camera_segments_use_capture_boundaries_even_with_unknown_or_variable_fps(self):
+        run = Run(dict(id="source", kind="camera", fps=None, total_frames=None), .35, 1)
+        frame = np.zeros((4, 8, 3), dtype=np.uint8)
+        for index, timestamp in enumerate((0, .04, .5)):
+            run.publish_analysis(FramePacket(index, timestamp, frame), AnalysisResult([], [], "normal", timestamp))
+        self.assertIsNone(run.metadata_for(1))
+        run.finish_segment(3)
+        self.assertEqual(run.metadata_for(3)["source_timestamp"], .5)
+        run.publish_analysis(FramePacket(3, .9, frame), AnalysisResult([], [], "normal", .9))
+        run.finish_segment(4)
+        run.finish_analysis(4)
+        self.assertTrue(run.snapshot()["playback_ready"])
+        run.register_playback("viewer")
+        run.advance_playback("viewer", 3)
+        self.assertIsNone(run.metadata_for(1))
+        self.assertEqual(run.metadata_for(4)["source_timestamp"], .9)
+        run.advance_playback("viewer", 4)
+        self.assertEqual(run.timeline.stats()["metadata_bytes"], 0)
+        self.assertTrue(run.timeline_complete(4))

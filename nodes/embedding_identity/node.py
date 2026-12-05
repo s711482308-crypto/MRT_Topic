@@ -18,7 +18,9 @@ class EmbeddingIdentityNode(FunctionNode):
 
     def __init__(self, config, context):
         super().__init__(config, context)
-        self.association = EmbeddingIdentityAssociation(**config.model_dump())
+        self.association = EmbeddingIdentityAssociation(
+            **config.model_dump(), reactivate_same_source=context.source_count == 1,
+            source_progress=context.source_progress)
 
     def prepare(self):
         self.association.prepare()

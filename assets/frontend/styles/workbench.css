@@ -66,8 +66,7 @@ body:has(#mrt-app){margin:0}
 #mrt-app .form-field{display:flex;flex-direction:column;gap:var(--space-1);font-size:12px;min-width:0}
 #mrt-app .form-field input{width:100%;min-width:0;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--surface);color:var(--text);padding:6px 9px;min-height:32px;font-size:12px}
 #mrt-app .source-list{display:flex;flex-direction:column;gap:var(--space-1);min-width:0;max-height:calc(100dvh - 340px);overflow:auto}
-#mrt-app .source-item{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:center;border:1px solid var(--transparent);border-radius:var(--radius-item);padding:2px 3px 2px 0;min-width:0}
-#mrt-app .source-item.with-source-selection{grid-template-columns:16px minmax(0,1fr) 26px;padding-left:6px}
+#mrt-app .source-item{display:grid;grid-template-columns:16px minmax(0,1fr) 26px;align-items:center;border:1px solid var(--transparent);border-radius:var(--radius-item);padding:2px 3px 2px 6px;min-width:0}
 #mrt-app .source-item.selected{background:var(--brand-light);border-color:var(--line-active)}
 #mrt-app .source-item.source-checked:not(.selected){border-color:var(--line)}
 #mrt-app .source-checkbox{accent-color:var(--brand);width:14px;height:14px;margin:0}
@@ -97,7 +96,6 @@ body:has(#mrt-app){margin:0}
 #mrt-app .video-card{border:1px solid var(--line);background:var(--surface);border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow)}
 #mrt-app .video-toolbar{min-height:36px;display:flex;align-items:center;justify-content:space-between;padding:6px var(--space-3);font-size:11px;gap:var(--space-3)}
 #mrt-app .active-source{font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#mrt-app .media-message{font-size:11px;color:var(--muted);text-align:right}
 #mrt-app .monitor-fps{padding:2px var(--space-3) 6px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #mrt-app .group-tile-fps{padding:2px var(--space-2) 6px}
 #mrt-app .video-stage{position:relative;aspect-ratio:16/9;max-height:560px;background:var(--video);display:flex;align-items:center;justify-content:center;overflow:hidden}
@@ -110,7 +108,7 @@ body:has(#mrt-app){margin:0}
 #mrt-app .frame-icon::before{content:"";width:11px;height:11px;border:1px solid var(--video-icon);border-radius:50%}
 #mrt-app .frame-icon::after{content:"";position:absolute;right:-5px;top:9px;width:4px;height:12px;background:var(--video);border:1px solid var(--video-icon);border-left:0;border-radius:0 2px 2px 0}
 #mrt-app .video-alert{position:absolute;top:var(--space-3);left:var(--space-3);border:1px solid var(--warning);background:var(--warning-bg);color:var(--warning);padding:4px 8px;font-size:11px;font-weight:600;border-radius:var(--radius-tight)}
-#mrt-app .video-alert.extreme{border-color:var(--danger);background:var(--danger-bg);color:var(--danger)}
+#mrt-app .video-alert[data-level="extreme"]{border-color:var(--danger);background:var(--danger-bg);color:var(--danger)}
 #mrt-app .timeline{padding:var(--space-2) var(--space-3) 0}
 #mrt-app progress{display:block;width:100%;height:3px;border:0;appearance:none;border-radius:var(--radius-micro);background:var(--line)}
 #mrt-app progress::-webkit-progress-bar{background:var(--line);border-radius:var(--radius-micro)}
@@ -132,8 +130,7 @@ body:has(#mrt-app){margin:0}
 #mrt-app .group-tile-heading .state-badge{font-size:11px;padding:2px 5px;flex-shrink:0}
 #mrt-app .group-tile .video-stage{width:100%;max-height:none}
 #mrt-app .group-tile-placeholder{position:absolute;max-width:90%;color:var(--video-text);font-size:12px;text-align:center;padding:var(--space-2)}
-#mrt-app .video-placeholder[data-error="true"],#mrt-app .group-tile-placeholder[data-error="true"]{position:absolute;background:var(--danger-bg);color:var(--danger);border:1px solid var(--error-line);border-radius:var(--radius-control);overflow-wrap:anywhere}
-#mrt-app .video-placeholder[data-error="true"] p{color:inherit}
+#mrt-app .group-tile-placeholder[data-error="true"]{position:absolute;background:var(--danger-bg);color:var(--danger);border:1px solid var(--error-line);border-radius:var(--radius-control);overflow-wrap:anywhere}
 #mrt-app .group-tile-footer{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:6px var(--space-2);font-size:11px;color:var(--muted)}
 #mrt-app .group-tile-footer>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
 #mrt-app .group-identity-note{padding:var(--space-2) var(--space-3);font-size:11px;color:var(--muted);border-top:1px solid var(--line)}

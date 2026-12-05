@@ -1,6 +1,7 @@
 {
   "input": {
-    "queue_capacity": 8
+    "queue_capacity": 1,
+    "camera_reserve_mb": 512
   },
   "defaults": {
     "confidence": 0.35,
@@ -13,18 +14,15 @@
     "metadata_limit_mb": 256,
     "pacing": "adaptive"
   },
-  "tracking": {
-    "max_sources": 4
-  },
   "metadata": {
     "classes": [
       "person",
-      "knife",
-      "scissors"
+      "gun",
+      "heavy-weapon",
+      "knife"
     ]
   },
   "limitations": [
-    "coco_objects_only",
     "reid_accuracy_unverified"
   ],
   "node_paths": [
@@ -33,25 +31,52 @@
   "workflow": {
     "nodes": [
       {
-        "id": "detect__model",
-        "kind": "yolo_model",
         "config": {
-          "path": "yolo26n.pt",
-          "image_size": 640,
+          "path": "rtmdet-m-person.onnx",
           "device": null,
-          "torch_threads": 4
+          "intra_op_threads": 4
         },
-        "connections": {}
+        "connections": {},
+        "id": "detect__model",
+        "kind": "rtmdet_person_model"
       },
       {
-        "id": "detect",
-        "kind": "yolo_detection",
         "config": {
-          "confidence": null,
+          "path": "best.pt",
+          "image_size": 640,
+          "device": null
+        },
+        "connections": {},
+        "id": "weapon_detect__model",
+        "kind": "yolo_model"
+      },
+      {
+        "config": {
+          "confidence": 0.3,
           "labels": [
-            "person",
-            "knife",
-            "scissors"
+            "gun",
+            "heavy-weapon",
+            "knife"
+          ]
+        },
+        "connections": {
+          "frame": {
+            "node_id": null,
+            "port": "frame"
+          },
+          "model": {
+            "node_id": "weapon_detect__model",
+            "port": "model"
+          }
+        },
+        "id": "weapon_detect",
+        "kind": "object_detection"
+      },
+      {
+        "config": {
+          "confidence": 0.3,
+          "labels": [
+            "person"
           ],
           "motion": {
             "enabled": true,
@@ -64,7 +89,8 @@
             "feature_count": 24,
             "min_features": 4,
             "flow_error": 1.5,
-            "scene_change_threshold": 45.0
+            "scene_change_threshold": 45.0,
+            "fallen_person_recovery": true
           }
         },
         "connections": {
@@ -76,56 +102,58 @@
             "node_id": "detect__model",
             "port": "model"
           }
-        }
+        },
+        "id": "detect",
+        "kind": "object_detection"
       },
       {
-        "id": "track",
-        "kind": "iou_tracking",
         "config": {
+          "minimum_new_confidence": 0.4,
           "minimum_iou": 0.25,
           "max_absence_seconds": 2.0,
           "person_labels": [
             "person"
           ],
-          "object_labels": [
-            "knife",
-            "scissors"
-          ]
+          "object_labels": []
         },
         "connections": {
           "detections": {
             "node_id": "detect",
             "port": "detections"
           }
-        }
+        },
+        "id": "track",
+        "kind": "iou_tracking"
       },
       {
-        "id": "associate",
-        "kind": "holder_association",
         "config": {
           "minimum_overlap": 0.15,
           "threat_memory_seconds": 3.0
         },
         "connections": {
           "tracks": {
-            "node_id": "track",
+            "node_id": "local_ids",
             "port": "tracks"
+          },
+          "objects": {
+            "node_id": "weapon_detect",
+            "port": "detections"
           }
-        }
+        },
+        "id": "associate",
+        "kind": "holder_association"
       },
       {
-        "id": "actions__model",
-        "kind": "action_model",
         "config": {
           "path": "stdet.onnx",
           "label_path": "ava_action_list.pbtxt",
           "config_path": "stdet.config.json"
         },
-        "connections": {}
+        "connections": {},
+        "id": "actions__model",
+        "kind": "action_model"
       },
       {
-        "id": "actions",
-        "kind": "onnx_action",
         "config": {
           "execution_mode": "complete",
           "prediction_interval_seconds": 0.5,
@@ -137,47 +165,31 @@
         },
         "connections": {
           "analysis": {
-            "node_id": "associate",
-            "port": "analysis"
+            "node_id": "local_ids",
+            "port": "tracks"
           },
           "model": {
             "node_id": "actions__model",
             "port": "model"
           }
-        }
-      },
-      {
-        "id": "policy",
-        "kind": "threat_events",
-        "config": {
-          "levels": {
-            "none": "normal",
-            "single": "alert",
-            "combined": "extreme"
-          }
         },
-        "connections": {
-          "analysis": {
-            "node_id": "actions",
-            "port": "analysis"
-          }
-        }
+        "id": "actions",
+        "kind": "onnx_action"
       },
       {
-        "id": "reid__model",
-        "kind": "reid_model",
         "config": {
           "path": "reid-osnet-x0_25-msmt17.onnx",
           "config_path": "reid-osnet-x0_25-msmt17.json",
-          "intra_op_threads": 2
+          "intra_op_threads": 4
         },
-        "connections": {}
+        "connections": {},
+        "id": "reid__model",
+        "kind": "reid_model"
       },
       {
-        "id": "reid",
-        "kind": "onnx_reid",
         "config": {
           "batch_size": 16,
+          "torso_features": true,
           "minimum_crop_pixels": 64,
           "minimum_crop_width": 4,
           "minimum_crop_height": 8
@@ -191,11 +203,26 @@
             "node_id": "reid__model",
             "port": "model"
           }
-        }
+        },
+        "id": "reid",
+        "kind": "onnx_reid"
       },
       {
-        "id": "identity",
-        "kind": "embedding_identity",
+        "config": {},
+        "connections": {
+          "tracks": {
+            "node_id": "track",
+            "port": "tracks"
+          },
+          "features": {
+            "node_id": "reid",
+            "port": "features"
+          }
+        },
+        "id": "local_ids",
+        "kind": "local_appearance_tracking"
+      },
+      {
         "config": {
           "minimum_similarity": 0.88,
           "ambiguity_margin": 0.05,
@@ -207,19 +234,42 @@
         },
         "connections": {
           "analysis": {
-            "node_id": "policy",
+            "node_id": "associate",
             "port": "analysis"
           },
           "features": {
-            "node_id": "reid",
+            "node_id": "local_ids",
             "port": "features"
           }
-        }
+        },
+        "id": "identity",
+        "kind": "embedding_identity"
+      },
+      {
+        "config": {
+          "levels": {
+            "none": "normal",
+            "single": "alert",
+            "combined": "extreme"
+          }
+        },
+        "connections": {
+          "analysis": {
+            "node_id": "identity",
+            "port": "analysis"
+          },
+          "actions": {
+            "node_id": "actions",
+            "port": "analysis"
+          }
+        },
+        "id": "policy",
+        "kind": "threat_events"
       }
     ],
     "outputs": {
       "analysis": {
-        "node_id": "identity",
+        "node_id": "policy",
         "port": "analysis"
       }
     }

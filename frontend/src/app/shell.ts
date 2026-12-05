@@ -10,6 +10,7 @@ export const workbenchMarkup = String.raw`<div id="mrt-app">
       <div class="topbar-actions"><span id="connection" class="connection" role="status"></span><details class="topbar-preferences" id="appearance-settings"><summary data-i18n="appearanceSettings"></summary><div class="preferences-panel"><div class="preference-field"><span data-i18n="themeControl"></span>${preferenceSelectMarkup("theme", "themeControl")}</div><div class="preference-field"><span data-i18n="language"></span>${preferenceSelectMarkup("locale", "language", [{ value: "zh-TW", labelKey: "languageZhTW" }, { value: "en", labelKey: "languageEn" }])}</div></div></details></div>
     </header>
 
+    <div id="pipeline-diagnostic" class="notification" role="alert" hidden></div>
     <div id="monitor-workbench" class="workbench" role="tabpanel" aria-labelledby="monitor-tab">
       ${sourcePanelMarkup}
 

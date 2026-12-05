@@ -2,7 +2,9 @@
 
 ## 啟動環境
 
-- 根目錄執行 [start.ps1](../../../../start.ps1)；`-Dev` 檢查開發工具，`-Port` 選埠。參數以腳本宣告為準。
+- 重建 Windows x64、CPython 3.10 CPU 開發環境使用[版本約束](../../../../backend/constraints-win-cpu-py310.txt)，安裝步驟見[操作手冊](../../../../docs/skills/mrt-development/references/operations.md)。
+
+- 根目錄執行 [start.ps1](../../../../start.ps1)；`-Dev` 依[開發依賴](../../../../backend/requirements-dev.txt)準備 Starlette／httpx2 測試環境與 lint 工具，`-Port` 選埠。參數以腳本宣告為準。
 - Python、安裝與工具共用 `backend/.venv`；既有環境沿用，不因升級依賴切換 Python。選特定版本時先用該解譯器建立環境。前端依賴放 `frontend/node_modules`。
 - 直接啟動服務須用 `backend/.venv/Scripts/python.exe -I backend/server.py`；入口拒絕其他解譯器或未隔離啟動。這是服務的要求，測試／lint runner 不一律加 `-I`。
 - Windows RTC 使用 Selector loop，依 [backend/server.py](../../../../backend/server.py)；隔離服務亦須在建立迴圈時選相同 factory，不能只改 Uvicorn 設定。改依賴時讀 [RTC 相容](rtc-compatibility.md)。

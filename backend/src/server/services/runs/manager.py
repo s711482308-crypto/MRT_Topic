@@ -9,7 +9,7 @@ from ...components.manager import ComponentManager
 from ...core.errors import RunError
 from ...input.camera_store import CameraInputStore
 from ...types.runs import ACTIVE_STATES
-from .batch import AnalysisBatch, check_camera_devices, check_selection
+from .batch import AnalysisBatch
 from .consumer import RunConsumer
 from .session import Run
 
@@ -19,10 +19,13 @@ class RunManager:
 
     def __init__(self, settings, analyzer_factory=None, components=None):
         self.settings = settings
-        self.components = components or ComponentManager(settings)
+        self.pipeline_error = None
+        try:
+            self.components = components or ComponentManager(settings)
+        except (ValueError, TypeError, KeyError, AttributeError, ImportError, SyntaxError, OSError, RuntimeError) as exc:
+            self.components = None
+            self.pipeline_error = dict(code="pipeline_configuration_invalid", detail=str(exc))
         self._analyzer_factory = analyzer_factory
-        self.create_analyzer = (lambda confidence, frame_stride: analyzer_factory(confidence=confidence)
-                                ) if analyzer_factory else self.components.create_analyzer
         self.lock = threading.RLock()
         self.runs = {}
         self.current_id = None
@@ -30,14 +33,18 @@ class RunManager:
         self._media_sources = {}
         self._closed = False
 
+    def create_analyzer(self, confidence, frame_stride):
+        if self._analyzer_factory is not None:
+            return self._analyzer_factory(confidence=confidence)
+        return self.components.create_analyzer(confidence, frame_stride)
+
     def replace_configuration(self, settings, components):
         """Select the next job's graph while retaining existing playback leases."""
         with self.lock:
             self.check_configuration_change()
             self.settings = settings
             self.components = components
-            if self._analyzer_factory is None:
-                self.create_analyzer = components.create_analyzer
+            self.pipeline_error = None
 
     def check_configuration_change(self):
         with self.lock:
@@ -111,83 +118,55 @@ class RunManager:
     def _check_admission(self):
         if self._closed:
             raise RunError("service_closed", 503)
+        if self.pipeline_error is not None:
+            raise RunError(self.pipeline_error["code"], 503, self.pipeline_error["detail"])
         if any(run.snapshot()["state"] in ACTIVE_STATES for run in self.runs.values()):
             raise RunError("run_already_active")
         if any(not path.is_file() for path in self.components.required_assets()):
             raise RunError("model_not_found", 503)
 
     def _create_run(self, source, path, confidence, frame_stride, group_id=None):
-        playback = self.settings.pipeline.get("playback", {})
+        playback = self.settings.playback
         run = Run(source, self.settings.default_confidence if confidence is None else confidence, frame_stride,
-                  segment_seconds=playback.get("segment_seconds", 2.0),
-                  ready_segments=playback.get("ready_segments", 2),
-                  prebuffer_segments=playback.get("prebuffer_segments", 2),
-                  pacing=playback.get("pacing", "native"),
-                  metadata_limit_bytes=playback.get("metadata_limit_mb", 256) * 1024 * 1024,
+                  segment_seconds=playback.segment_seconds,
+                  ready_segments=playback.ready_segments,
+                  prebuffer_segments=playback.prebuffer_segments,
+                  pacing=playback.pacing,
+                  metadata_limit_bytes=playback.metadata_limit_bytes,
                   tracking_group_id=group_id)
         run.playback_target = path if source.get("kind") != "camera" else None
         if source.get("kind") == "camera":
-            run.camera_input = CameraInputStore(self.settings.runtime_path / "input-cache" / run.data["id"])
+            run.camera_input = CameraInputStore(self.settings.runtime_path / "input-cache" / run.data["id"],
+                                               reserve_mb=self.settings.camera_reserve_mb)
         run.data["queue_capacity"] = self.settings.input_queue_capacity
         return run
 
-    def check_group_selection(self, source_ids):
-        """Validate selection before resolution and at direct manager admission."""
-        maximum = self.settings.pipeline.get("tracking", {}).get("max_sources", 4)
-        check_selection(source_ids, minimum=2, maximum=maximum, code="invalid_tracking_sources")
-
-    def check_group_sources(self, sources):
-        """Validate resolved source kinds and physical camera uniqueness."""
-        self.check_group_selection([source["id"] for source, _ in sources])
-        if len({source.get("kind", "video") for source, _ in sources}) != 1:
-            raise RunError("invalid_tracking_sources", 422)
-        check_camera_devices(sources)
-
-    def check_batch_selection(self, source_ids):
-        check_selection(source_ids)
-
-    def check_batch_sources(self, sources):
-        self.check_batch_selection([source["id"] for source, _ in sources])
-        check_camera_devices(sources)
-
-    def start_batch(self, sources, confidence: float | None, frame_stride: int):
+    def start_batch(self, source_ids, resolve_source, confidence: float | None, frame_stride: int):
+        """Validate and resolve the selected sources under the admission lock."""
         with self.lock:
+            if not source_ids or len(set(source_ids)) != len(source_ids):
+                raise RunError("invalid_analysis_sources", 422)
+            sources = [resolve_source(source_id) for source_id in source_ids]
+            devices = [str(target).strip() for source, target in sources if source.get("kind") == "camera"]
+            if len(set(devices)) != len(devices):
+                raise RunError("duplicate_camera", 422)
             self._check_admission()
-            self.check_batch_sources(sources)
-            return self._start_batch(sources, confidence, frame_stride)
 
-    def start_group(self, sources, confidence: float | None, frame_stride: int):
-        """Admit all sources before launching workers; share only group-scoped nodes."""
-        with self.lock:
-            self._check_admission()
-            self.check_group_sources(sources)
-            if "multicamera_tracking" not in self.components.status_metadata()["capabilities"]:
-                raise RunError("multicamera_unavailable", 503)
-            return self._start_batch(sources, confidence, frame_stride)
-
-    def _start_batch(self, sources, confidence, frame_stride):
-        batch = AnalysisBatch(sources, self.components, self._create_run, confidence, frame_stride,
-                              self.create_analyzer if self._analyzer_factory else None)
-        self.runs = {run.data["id"]: run for run in batch.runs}
-        self.current_id = batch.runs[0].data["id"]
-        self.batch_id = batch.id
-        batch.start()
-        return self.batch_snapshot()
+            batch = AnalysisBatch(sources, self.components, self._create_run, confidence, frame_stride,
+                                  self.create_analyzer if self._analyzer_factory else None)
+            self.runs = {run.data["id"]: run for run in batch.runs}
+            self.current_id = batch.runs[0].data["id"]
+            self.batch_id = batch.id
+            batch.start()
+            return self.batch_snapshot()
 
     def stop_batch(self):
         """Cancel analysis and playback without draining captured camera input."""
-        return self._stop_current(cancel=True)
-
-    def stop_group(self):
-        """Retain the legacy camera finish operation for the group endpoint."""
-        return self._stop_current(cancel=False)
-
-    def _stop_current(self, *, cancel):
         with self.lock:
             if self.batch_id is None:
-                raise RunError("tracking_group_not_found", 404)
+                raise RunError("batch_not_found", 404)
             for run in self.runs.values():
-                self.stop(run.data["id"], cancel=cancel)
+                self.stop(run.data["id"], cancel=True)
             return self.batch_snapshot()
 
     def stop(self, run_id: str, *, cancel=False) -> Run:

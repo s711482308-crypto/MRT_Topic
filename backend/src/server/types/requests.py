@@ -5,21 +5,10 @@ from typing import Annotated, Any
 from pydantic import BaseModel, Field, StrictInt, StrictStr
 
 
-class RunOptions(BaseModel):
+class StartAnalysisBatch(BaseModel):
+    source_ids: list[Annotated[StrictStr, Field(min_length=32, max_length=32, pattern="^[a-f0-9]+$")]] = Field(min_length=1)
     confidence: float | None = Field(default=None, ge=0.05, le=0.95)
     frame_stride: int = Field(default=2, ge=1, le=12)
-
-
-class StartRun(RunOptions):
-    source_id: str = Field(min_length=32, max_length=32, pattern="^[a-f0-9]+$")
-
-
-class StartTrackingGroup(RunOptions):
-    source_ids: list[StrictStr] = Field(min_length=2, max_length=4)
-
-
-class StartAnalysisBatch(RunOptions):
-    source_ids: list[Annotated[StrictStr, Field(min_length=32, max_length=32, pattern="^[a-f0-9]+$")]] = Field(min_length=1)
 
 
 class ReplacePipeline(BaseModel):

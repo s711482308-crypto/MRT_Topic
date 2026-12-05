@@ -8,10 +8,10 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-import cv2
-import numpy as np
+from component_fixtures import connection, specification
 from fastapi.testclient import TestClient
 from pydantic import Field
+from runtime_fixtures import write_test_video
 from server.app import create_app
 from server.core.config import Settings
 from server.core.errors import ServiceError
@@ -89,20 +89,12 @@ class SplitFinal(WorkflowNode):
                                                                         tracks.frame.timestamp))}
 
 
-def connection(node_id, port):
-    return dict(node_id=node_id, port=port)
-
-
-def node(identifier, kind, connections, config=None):
-    return dict(id=identifier, kind=kind, config=config or {}, connections=connections)
-
-
 def configuration():
     return dict(input={"queue_capacity": 3}, defaults={"confidence": .35, "device": "cpu"},
                 metadata={"classes": ["person"]},
                 node_providers=[f"{__name__}:{kind.__name__}"
                                 for kind in (UnifiedNode, SplitDetector, SplitTracker, SplitFinal)],
-                workflow=dict(nodes=[node("analysis", UnifiedNode.kind, {"frame": connection(None, "frame")})],
+                workflow=dict(nodes=[specification("analysis", UnifiedNode.kind, {"frame": connection(None, "frame")})],
                               outputs={"analysis": connection("analysis", "analysis")}))
 
 
@@ -135,17 +127,6 @@ class PipelineConfigurationTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def video(self):
-        path = self.root / "workflow-input.avi"
-        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
-        self.assertTrue(writer.isOpened())
-        try:
-            for _ in range(6):
-                writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
-        finally:
-            writer.release()
-        return path
-
     def assert_invalid_preserves_configuration(self, configuration):
         before = self.path.read_bytes()
         revision = self.pipeline.snapshot()["revision"]
@@ -162,12 +143,25 @@ class PipelineConfigurationTests(unittest.TestCase):
         self.assertEqual(snapshot["root_ports"], [dict(name="frame", type="FrameInput")])
         entry = next(item for item in snapshot["catalog"] if item["kind"] == UnifiedNode.kind)
         self.assertEqual(entry["input_ports"][0]["type"], "FrameInput")
-        self.assertEqual(entry["output_ports"], [dict(name="analysis", type="FrameAnalysis")])
+        self.assertEqual(entry["output_ports"], [dict(name="analysis", type="FrameAnalysis", is_analysis=True)])
         self.assertEqual(entry["default_config"], dict(label="before", confidence=.9, stride=2))
         self.assertFalse(entry["config_schema"]["additionalProperties"])
         self.assertEqual(UnifiedNode.constructions, 0)
         snapshot["configuration"]["workflow"]["nodes"].clear()
         self.assertEqual(self.pipeline.snapshot()["configuration"], self.configuration)
+
+    def test_snapshot_retains_malformed_node_data_with_the_catalog(self):
+        saved = deepcopy(self.configuration)
+        nodes = saved["workflow"]["nodes"]
+        nodes[0]["connections"] = None
+        nodes.extend([None, {"id": "malformed", "kind": ["invalid"]}])
+        self.path.write_text(json.dumps(saved), encoding="utf-8")
+
+        snapshot = self.pipeline.snapshot()
+
+        self.assertEqual(snapshot["configuration"], saved)
+        self.assertIn(UnifiedNode.kind, {entry["kind"] for entry in snapshot["catalog"]})
+        self.assert_invalid_preserves_configuration(saved)
 
     def test_replacement_updates_capacity_and_preserves_schema_defaults_and_prior_settings(self):
         revision = self.pipeline.snapshot()["revision"]
@@ -300,7 +294,7 @@ class PipelineConfigurationTests(unittest.TestCase):
 
     def test_api_applies_graph_rejects_busy_changes_and_keeps_completed_playback(self):
         app = create_app(self.settings)
-        video = self.video()
+        video = write_test_video(self.root / "workflow-input.avi")
         with TestClient(app) as client:
             response = client.get("/api/pipeline")
             self.assertEqual(response.status_code, 200, response.text)
@@ -349,12 +343,12 @@ class PipelineConfigurationTests(unittest.TestCase):
     def test_api_replaces_split_model_chain_with_one_unified_node_and_runs_public_video_flow(self):
         split = deepcopy(self.configuration)
         split["workflow"]["nodes"] = [
-            node("detect", SplitDetector.kind, {"frame": connection(None, "frame")}),
-            node("track", SplitTracker.kind, {"detections": connection("detect", "detections")}),
-            node("analysis", SplitFinal.kind, {"tracks": connection("track", "tracks")})]
+            specification("detect", SplitDetector.kind, {"frame": connection(None, "frame")}),
+            specification("track", SplitTracker.kind, {"detections": connection("detect", "detections")}),
+            specification("analysis", SplitFinal.kind, {"tracks": connection("track", "tracks")})]
         self.path.write_text(json.dumps(split), encoding="utf-8")
         app = create_app(Settings(root=self.root))
-        video = self.video()
+        video = write_test_video(self.root / "workflow-input.avi")
         with TestClient(app) as client, patch.object(SplitDetector, "__init__", side_effect=AssertionError("old node")), \
                 patch.object(SplitTracker, "__init__", side_effect=AssertionError("old node")), \
                 patch.object(SplitFinal, "__init__", side_effect=AssertionError("old node")):
@@ -368,11 +362,11 @@ class PipelineConfigurationTests(unittest.TestCase):
             self.assertEqual(UnifiedNode.constructions, 0)
             source = client.post("/api/sources", files={"file": ("input.avi", video.read_bytes())})
             self.assertEqual(source.status_code, 201, source.text)
-            started = client.post("/api/runs", json={"source_id": source.json()["id"], "frame_stride": 3})
+            started = client.post("/api/runs/batch", json={"source_ids": [source.json()["id"]], "frame_stride": 3})
             self.assertEqual(started.status_code, 201, started.text)
-            run = app.state.runs.get(started.json()["id"])
+            run = app.state.runs.get(started.json()["runs"][0]["id"])
             run.thread.join(timeout=5)
-            result = client.get(f"/api/runs/{run.data['id']}").json()
+            result = client.get("/api/runs/batch/current").json()["runs"][0]
             self.assertEqual(result["state"], "completed", result)
             self.assertEqual(result["processed_frames"], 6)
             self.assertEqual(result["persons"][0]["label"], "standalone")

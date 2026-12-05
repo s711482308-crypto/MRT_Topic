@@ -3,24 +3,39 @@
 import math
 from pathlib import Path
 
+import av
 import cv2
 
 from ..core.errors import ServiceError
+
+
+def file_timing(path: Path) -> tuple[int | None, float | None]:
+    """Read declared stream timing without estimating a frame count from FPS."""
+    with av.open(str(path)) as container:
+        if not container.streams.video:
+            raise ValueError("Missing video stream")
+        stream = container.streams.video[0]
+        duration = None
+        if stream.duration is not None:
+            duration = float(stream.duration * stream.time_base)
+        elif len(container.streams) == 1 and container.duration is not None:
+            duration = container.duration / av.time_base
+        return stream.frames or None, duration
 
 
 def probe_video(path: Path) -> dict:
     capture = cv2.VideoCapture(str(path))
     try:
         ok, frame = capture.read()
-        if not ok or frame is None:
-            raise ServiceError("invalid_video", 422)
         fps = float(capture.get(cv2.CAP_PROP_FPS))
-        count = float(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-        if not math.isfinite(fps) or fps <= 0 or not math.isfinite(count) or count < 1:
-            raise ServiceError("invalid_video", 422)
-        return dict(fps=round(fps, 4), total_frames=int(count),
-                    duration_seconds=round(count / fps, 3),
+        if not ok or frame is None or not math.isfinite(fps) or fps <= 0:
+            raise ValueError("Unreadable video input")
+        count, duration = file_timing(path)
+        return dict(fps=round(fps, 4), total_frames=count,
+                    duration_seconds=round(duration, 3) if duration is not None else None,
                     width=int(frame.shape[1]), height=int(frame.shape[0]))
+    except (OSError, ValueError, av.FFmpegError) as exc:
+        raise ServiceError("invalid_video", 422) from exc
     finally:
         capture.release()
 

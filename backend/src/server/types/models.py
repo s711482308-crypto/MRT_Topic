@@ -10,6 +10,10 @@ class DetectionModel(ABC):
     @abstractmethod
     def predict(self, frame, *, confidence, labels): ...
 
+    def predict_batch(self, frames, *, confidence, labels):
+        """Return one detection list per input frame, in input order."""
+        return [self.predict(frame, confidence=confidence, labels=labels) for frame in frames]
+
     @abstractmethod
     def close(self): ...
 
@@ -19,10 +23,14 @@ class ActionModel(ABC):
     def prepare(self): ...
 
     @abstractmethod
-    def configuration(self): ...
+    def configuration(self):
+        """Return a copy of the deployment configuration and labels."""
+        ...
 
     @abstractmethod
-    def status(self): ...
+    def status(self):
+        """Report readiness, validation errors and missing deployment fields."""
+        ...
 
     @abstractmethod
     def run(self, outputs, feed): ...

@@ -2,24 +2,13 @@
 
 import logging
 import threading
+from collections import defaultdict
 from uuid import uuid4
 
 from ...core.errors import RunError
 from .consumer import RunConsumer
 
 logger = logging.getLogger(__name__)
-
-
-def check_selection(source_ids, *, minimum=1, maximum=None, code="invalid_analysis_sources"):
-    if (len(source_ids) < minimum or (maximum is not None and len(source_ids) > maximum)
-            or len(set(source_ids)) != len(source_ids)):
-        raise RunError(code, 422)
-
-
-def check_camera_devices(sources):
-    devices = [str(target).strip() for source, target in sources if source.get("kind") == "camera"]
-    if len(set(devices)) != len(devices):
-        raise RunError("duplicate_camera", 422)
 
 
 class AnalysisBatch:
@@ -31,11 +20,13 @@ class AnalysisBatch:
         self._jobs = {}
         self._pending = {}
         self._completion_lock = threading.Lock()
-        domains = {source.get("kind", "video") for source, _ in sources}
+        domains = defaultdict(list)
+        for source, _ in sources:
+            domains[source.get("kind", "video")].append(source["id"])
         group_ids = {domain: self.id if len(domains) == 1 else uuid4().hex for domain in domains}
         try:
-            for domain in domains:
-                self._jobs[domain] = components.create_job()
+            for domain, source_ids in domains.items():
+                self._jobs[domain] = components.create_job(source_ids=source_ids)
                 self._pending[domain] = set()
             for source, target in sources:
                 domain = source.get("kind", "video")
@@ -60,9 +51,11 @@ class AnalysisBatch:
         with self._completion_lock:
             pending = self._pending[domain]
             pending.discard(run.data["id"])
-            if not pending:
-                job = self._jobs.pop(domain, None)
-                if job is not None:
+            job = self._jobs.get(domain)
+            if job is not None:
+                job.source_progress.finish(run.data["source_id"])
+                if not pending:
+                    del self._jobs[domain]
                     job.close()
 
     def start(self):
@@ -83,5 +76,5 @@ class AnalysisBatch:
                         logger.exception("Batch workflow failed to close after worker start failed")
                     finally:
                         with run.lock:
-                            run.data.update(state="failed", error=dict(code="group_start_failed"))
-            raise RunError("group_start_failed", 503) from exc
+                            run.data.update(state="failed", error=dict(code="batch_start_failed"))
+            raise RunError("batch_start_failed", 503) from exc

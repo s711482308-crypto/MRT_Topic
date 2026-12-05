@@ -14,6 +14,9 @@ from server.services.runs.batch import AnalysisBatch
 class AnalysisBatchTests(SourceBatchFixture, unittest.TestCase):
     def test_one_checked_source_uses_batch_entry_and_current_snapshot(self):
         self.assertIsNone(self.client.get("/api/runs/batch/current").json())
+        missing = self.client.post("/api/runs/batch/stop")
+        self.assertEqual(missing.status_code, 404, missing.text)
+        self.assertEqual(missing.json()["detail"]["code"], "batch_not_found")
         batch = self.start_batch(self.sources[:1])
         runs = self.finish(batch)
         self.assertEqual(len(runs), 1)
@@ -25,8 +28,10 @@ class AnalysisBatchTests(SourceBatchFixture, unittest.TestCase):
         self.assertEqual(current.headers["cache-control"], "no-store")
         self.assertEqual(current.json()["id"], batch["id"])
         self.assertEqual(self.identities[0].close_calls, 1)
+        self.assertEqual(self.instances[0].context.source_count, 1)
+        self.assertEqual(self.identities[0].context.source_count, 1)
 
-    def test_all_checked_videos_run_beyond_legacy_four_source_limit(self):
+    def test_all_checked_videos_run_in_one_batch(self):
         sources = self.sources + [self.upload(f"extra-{index}.avi") for index in range(4)]
         batch = self.start_batch(sources)
         runs = self.finish(batch)
@@ -38,7 +43,7 @@ class AnalysisBatchTests(SourceBatchFixture, unittest.TestCase):
         self.assertEqual(self.identities[0].close_calls, 1)
 
     def test_mixed_sources_share_only_with_their_clock_domain_and_close_each_job(self):
-        cameras = [self.camera(f"live-{index}", index) for index in range(2)]
+        cameras = [self.camera(f"live-{index}", index) for index in range(3)]
         jobs, recording = self.recording_jobs()
         with recording, patch("server.services.runs.consumer.CameraSpoolProducer", camera_producer(500.25)):
             batch = self.start_batch(self.sources + cameras)
@@ -62,7 +67,9 @@ class AnalysisBatchTests(SourceBatchFixture, unittest.TestCase):
         expected = [{source["id"] for source in self.sources}, {source["id"] for source in cameras}]
         observed = [{source for source, _ in identity.observations} for identity in self.identities]
         self.assertCountEqual(observed, expected)
+        self.assertCountEqual([node.context.source_count for node in self.instances], [2, 2, 3, 3, 3])
         for identity in self.identities:
+            self.assertEqual(identity.context.source_count, len({source for source, _ in identity.observations}))
             times = {timestamp for _, timestamp in identity.observations}
             self.assertTrue(all(timestamp < 1 for timestamp in times) or times == {500.25})
 
@@ -81,6 +88,7 @@ class AnalysisBatchTests(SourceBatchFixture, unittest.TestCase):
         cameras = [self.camera(name, 0) for name in ("first", "same device")]
         cases = [([], 422, None),
                  ([self.sources[0]["id"]] * 2, 422, "invalid_analysis_sources"),
+                 (["f" * 32] * 2, 422, "invalid_analysis_sources"),
                  (["f" * 32], 404, "source_not_found"),
                  ([camera["id"] for camera in cameras], 422, "duplicate_camera"),
                  (["invalid"], 422, None)]
@@ -149,8 +157,8 @@ class AnalysisBatchTests(SourceBatchFixture, unittest.TestCase):
         manager = self.app.state.runs
         with recording, patch("server.services.runs.batch.threading.Thread.start", fail_second_worker):
             with self.assertRaises(RunError) as raised:
-                manager.start_batch(self.resolved(sources), .35, 1)
-        self.assertEqual(raised.exception.code, "group_start_failed")
+                self.app.state.service.start_batch([source["id"] for source in sources], .35, 1)
+        self.assertEqual(raised.exception.code, "batch_start_failed")
         batch = manager.batch_snapshot()
         self.assertEqual(len(batch["runs"]), 3)
         self.assertTrue(all(run.stop_event.is_set() for run in manager.runs.values()))
@@ -193,8 +201,8 @@ class AnalysisBatchTests(SourceBatchFixture, unittest.TestCase):
                 patch("server.services.runs.batch.threading.Thread.start", fail_second_worker), \
                 self.assertLogs("server.services.runs.batch", level="ERROR"):
             with self.assertRaises(RunError) as raised:
-                manager.start_batch(self.resolved(sources), .35, 1)
-        self.assertEqual(raised.exception.code, "group_start_failed")
+                self.app.state.service.start_batch([source["id"] for source in sources], .35, 1)
+        self.assertEqual(raised.exception.code, "batch_start_failed")
         self.assertTrue(all(run.stop_event.is_set() for run in manager.runs.values()))
         self.assertTrue(all(run.snapshot()["state"] == "failed" for run in list(manager.runs.values())[1:]))
         self.assertTrue(all(job.close.call_count == 1 for job in jobs))

@@ -1,4 +1,4 @@
-"""Run-local data retained by asynchronous detection and optical flow."""
+"""Run-local data for detection scheduling and optical flow."""
 
 from dataclasses import dataclass
 from typing import Any
@@ -35,3 +35,4 @@ class MotionBox:
     bbox: Box
     detected_at: float
     points: Any
+    recovered: bool = False

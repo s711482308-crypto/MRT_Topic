@@ -132,7 +132,8 @@ def normalize_configuration(configuration, providers, *, validate=False):
     existing_ids = {node.get("id") for node in nodes if isinstance(node, dict) and isinstance(node.get("id"), str)}
     expanded = []
     for node in nodes:
-        provider = providers.get(node.get("kind")) if isinstance(node, dict) else None
+        kind = node.get("kind") if isinstance(node, dict) else None
+        provider = providers.get(kind) if isinstance(kind, str) else None
         if provider is None:
             expanded.append(node)
             continue

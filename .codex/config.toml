@@ -4,3 +4,7 @@
 url = "https://gitmcp.io/docs"
 
 # reusable-skills:mcp:end
+
+# Live documentation for the public Ultralytics repository.
+[mcp_servers.yolo_docs]
+url = "https://gitmcp.io/ultralytics/ultralytics"

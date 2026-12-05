@@ -8,6 +8,20 @@
 
 Python 安裝、工具與服務使用同一個 `backend/.venv`。`start.ps1` 沿用既有環境，僅在環境不存在時透過 PATH 中的 `python` 建立；首次選用特定 Python 版本時，先以所需解譯器建立此環境，再執行啟動。升級套件不會自動切換 Python。前端依賴留在 `frontend/node_modules`，不做全域安裝。
 
+要重建已驗證的 Windows x64、CPython 3.10 CPU 開發環境，在新工作目錄使用新的虛擬環境，套用[依賴版本約束](../../../../backend/constraints-win-cpu-py310.txt)。先從 PyTorch CPU 索引安裝兩個 CPU wheel，再安裝其餘開發依賴。
+
+```powershell
+py -3.10 -m venv backend/.venv
+$projectPython = '.\backend\.venv\Scripts\python.exe'
+$cpuConstraints = '.\backend\constraints-win-cpu-py310.txt'
+& $projectPython -I -m pip --isolated --require-virtualenv install --no-deps -c $cpuConstraints torch torchvision --index-url https://download.pytorch.org/whl/cpu
+& $projectPython -I -m pip --isolated --require-virtualenv install -c $cpuConstraints -r backend/requirements-dev.txt
+& $projectPython -I -m pip check
+.\start.ps1 -Dev
+```
+
+其他 Python 版本與硬體沿用一般啟動流程。更新 CPU 基準時，在新的環境安裝並重新驗證後再一起更新版本約束。
+
 若不用啟動腳本而直接執行服務，必須使用專案虛擬環境並啟用 Python 隔離模式：
 
 ```powershell
@@ -45,7 +59,7 @@ Windows 啟動入口為 RTC 使用 Selector 事件迴圈，避免 UDP 傳送中�
 
 ## 勾選來源與停止
 
-勾選一個或多個來源後，按「開始分析」啟動全部已勾選來源；影片與鏡頭可以同時勾選，不套用舊追蹤群組的數量限制。點選來源列只切換監看，勾選才決定本批分析的來源。來源時鐘及跨來源關聯範圍見生命週期。
+勾選一個或多個來源後，按「開始分析」啟動整批來源。影片與鏡頭可同批分析，點選來源列切換監看。來源時鐘及跨來源關聯範圍見生命週期。
 
 啟動分析後持續消費播放，避免正常背壓使工作停等。「停止全部分析」取消本批所有來源的分析及播放並停止鏡頭擷取，不等待鏡頭積壓尾段；等待執行中的單次操作及必要清理完成後結束。未用完的原始鏡頭輸入依生命週期契約保留。
 
@@ -57,7 +71,7 @@ Windows 啟動入口為 RTC 使用 Selector 事件迴圈，避免 UDP 傳送中�
 
 超過四來源或影片／鏡頭混合的完整整合驗證見 [批次驗證流程](batch-validation.md)。
 
-安裝開發依賴後，先選與修改相關的單檔測試，再對改動的 Python 原始碼及測試檔執行 lint。例如只調整鏡頭探測時：
+API 測試使用 Starlette 的 `TestClient` 搭配 `httpx2`。以 `start.ps1 -Dev` 安裝[開發依賴](../../../../backend/requirements-dev.txt)，其中列出支援的測試版本。先選與修改相關的單檔測試，再對改動的 Python 原始碼及測試檔執行 lint。例如只調整鏡頭探測時：
 
 ```powershell
 backend/.venv/Scripts/python.exe -B -m unittest discover -s backend/tests -p test_camera_probe.py

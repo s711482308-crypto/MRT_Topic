@@ -12,26 +12,17 @@ from server.input.camera_store import CameraInputStore
 from server.types.stream import (
     FramePacket,
     InputComplete,
-    InputOpened,
     InputSegmentComplete,
 )
 
 
 class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
-    def start_group(self, sources=None):
-        response = self.client.post("/api/runs/group", json={
-            "source_ids": [source["id"] for source in (self.sources if sources is None else sources)],
-            "frame_stride": 1,
-        })
-        self.assertEqual(response.status_code, 201, response.text)
-        return response.json()
-
-    def test_group_api_analyzes_both_sources_with_precise_identity_metadata(self):
-        self.assertIsNone(self.client.get("/api/runs/group/current").json())
+    def test_batch_api_analyzes_both_sources_with_precise_identity_metadata(self):
+        self.assertIsNone(self.client.get("/api/runs/batch/current").json())
         status = self.client.get("/api/status").json()
         self.assertTrue(status["capabilities"]["multicamera_tracking"])
         self.assertTrue(status["capabilities"]["reid"])
-        group = self.start_group()
+        group = self.start_batch()
         runs = self.finish(group)
         self.assertEqual(len(self.instances), 2)
         self.assertIsNot(self.instances[0], self.instances[1])
@@ -50,24 +41,26 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
             self.assertEqual(metadata["persons"][0]["identity_scope"], "group")
             global_ids.add(metadata["persons"][0]["global_id"])
         self.assertEqual(len(global_ids), 1)
-        response = self.client.get("/api/runs/group/current")
+        response = self.client.get("/api/runs/batch/current")
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.json()["id"], group["id"])
         self.assertFalse((self.settings.runtime_path / "runs").exists())
 
-    def test_active_group_protects_every_source_and_rejects_single_or_second_group(self):
+    def test_active_batch_protects_every_source_and_rejects_internal_single_run(self):
         self.release = self.gate()
-        group = self.start_group()
+        group = self.start_batch()
         self.assertTrue(all(instance.entered.wait(timeout=2) for instance in self.wait_instances()))
         for source in self.sources:
             response = self.client.delete(f"/api/sources/{source['id']}")
             self.assertEqual(response.status_code, 409, response.text)
             self.assertEqual(response.json()["detail"]["code"], "source_in_use")
-        response = self.client.post("/api/runs", json={"source_id": self.sources[0]["id"]})
+        manager = self.app.state.runs
+        source, target = self.app.state.sources.resolve(self.sources[0]["id"])
+        with self.assertRaisesRegex(RunError, "run_already_active"):
+            manager.start(source, target, .35, 1)
+        response = self.client.post("/api/runs/batch", json={"source_ids": [source["id"] for source in self.sources]})
         self.assertEqual(response.status_code, 409, response.text)
-        response = self.client.post("/api/runs/group", json={"source_ids": [source["id"] for source in self.sources]})
-        self.assertEqual(response.status_code, 409, response.text)
-        response = self.client.post("/api/runs/group/stop")
+        response = self.client.post("/api/runs/batch/stop")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(all(run["state"] == "stopping" for run in response.json()["runs"]))
         self.release.set()
@@ -75,7 +68,7 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
 
     def test_close_timeout_retains_all_handles_and_shared_identity_until_workers_release(self):
         self.release = self.gate()
-        group = self.start_group()
+        group = self.start_batch()
         self.assertTrue(all(instance.entered.wait(timeout=2) for instance in self.wait_instances()))
         identity = self.identities[0]
         self.assertEqual(len(self.identities), 1)
@@ -92,26 +85,26 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
         self.assertEqual(manager.runs, {})
         self.assertIsNone(manager.batch_snapshot())
 
-    def test_active_single_source_job_rejects_group_before_creating_identity_state(self):
+    def test_internal_single_source_job_rejects_batch_before_creating_identity_state(self):
         self.release = self.gate()
-        response = self.client.post("/api/runs", json={"source_id": self.sources[0]["id"]})
-        self.assertEqual(response.status_code, 201, response.text)
-        run_id = response.json()["id"]
+        manager = self.app.state.runs
+        source, target = self.app.state.sources.resolve(self.sources[0]["id"])
+        run = manager.start(source, target, .35, 1)
         self.assertTrue(self.wait_instances(1)[0].entered.wait(timeout=2))
         with patch.object(self.app.state.service.components, "create_job") as create_job:
-            response = self.client.post("/api/runs/group", json={
+            response = self.client.post("/api/runs/batch", json={
                 "source_ids": [source["id"] for source in self.sources],
             })
         self.assertEqual(response.status_code, 409, response.text)
         create_job.assert_not_called()
         self.assertIsNone(self.app.state.runs.batch_snapshot())
-        self.client.post(f"/api/runs/{run_id}/stop")
+        manager.stop(run.data["id"])
         self.release.set()
-        self.finish({"runs": [{"id": run_id}]})
+        self.finish({"runs": [run.snapshot()]})
 
     def test_identity_closes_once_after_last_analyzer_releases_and_next_group_is_isolated(self):
         self.close_release = self.gate()
-        first = self.start_group()
+        first = self.start_batch()
         self.assertTrue(all(instance.closing.wait(timeout=2) for instance in self.wait_instances()))
         first_identity = self.identities[0]
         self.assertEqual(first_identity.close_calls, 0)
@@ -121,7 +114,7 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
         self.assertEqual(first_identity.close_calls, 1)
         self.assertEqual(first_identity.association.matcher._gallery, {})
         self.close_release = None
-        second = self.start_group()
+        second = self.start_batch()
         self.finish(second)
         self.assertEqual(len(self.identities), 2)
         second_identity = self.identities[1]
@@ -147,13 +140,11 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
             original_start(thread)
 
         manager = self.app.state.runs
-        sources = [(self.app.state.sources.get(item["id"]),
-                    self.app.state.sources.target(self.app.state.sources.get(item["id"])))
-                   for item in self.sources]
+        source_ids = [item["id"] for item in self.sources]
         with patch("server.services.runs.manager.threading.Thread.start", fail_second_worker):
             with self.assertRaises(RunError) as raised:
-                manager.start_group(sources, .35, 1)
-        self.assertEqual(raised.exception.code, "group_start_failed")
+                self.app.state.service.start_batch(source_ids, .35, 1)
+        self.assertEqual(raised.exception.code, "batch_start_failed")
         group = manager.batch_snapshot()
         identity = self.identities[0]
         self.assertEqual(len(group["runs"]), 2)
@@ -164,58 +155,24 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
         self.finish(group)
         self.assertEqual(identity.close_calls, 1)
 
-    def test_invalid_group_sources_are_rejected_before_starting_any_worker(self):
-        camera = self.client.post("/api/sources/cameras", json={"name": "live", "device": 0}).json()
-        same_camera = self.client.post("/api/sources/cameras", json={"name": "same device", "device": 0}).json()
-        cases = [([self.sources[0]["id"], self.sources[0]["id"]], "invalid_tracking_sources"),
-                 (["f" * 32, "f" * 32], "invalid_tracking_sources"),
-                 ([self.sources[0]["id"], camera["id"]], "invalid_tracking_sources"),
-                 ([camera["id"], same_camera["id"]], "duplicate_camera")]
-        for selection, code in cases:
-            with self.subTest(selection=selection):
-                response = self.client.post("/api/runs/group", json={"source_ids": selection})
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertEqual(response.json()["detail"]["code"], code)
-        self.assertEqual(self.instances, [])
-        self.assertIsNone(self.app.state.runs.batch_snapshot())
-
-    def test_group_selection_limits_apply_before_resolution_and_to_direct_manager_calls(self):
-        service = self.app.state.service
-        selections = [[], ["f" * 32], ["f" * 32] * 2, [f"{index:032x}" for index in range(5)]]
-        for selection in selections:
-            with self.subTest(selection=selection, entry="service"):
-                with self.assertRaises(RunError) as raised:
-                    service.start_tracking_group(selection, .35, 1)
-                self.assertEqual((raised.exception.code, raised.exception.status), ("invalid_tracking_sources", 422))
-            with self.subTest(selection=selection, entry="manager"):
-                sources = [(dict(id=identifier, kind="video"), self.root / "unused.avi") for identifier in selection]
-                with self.assertRaises(RunError) as raised:
-                    service.runs.start_group(sources, .35, 1)
-                self.assertEqual((raised.exception.code, raised.exception.status), ("invalid_tracking_sources", 422))
-        self.assertEqual(self.instances, [])
-        self.assertIsNone(service.runs.batch_snapshot())
-
     def test_invalid_resolved_sources_keep_priority_over_missing_models_and_active_jobs(self):
         cameras = [self.client.post("/api/sources/cameras", json={"name": name, "device": 0}).json()
                    for name in ("live", "same device")]
-        cases = [([self.sources[0]["id"], cameras[0]["id"]], "invalid_tracking_sources"),
-                 ([camera["id"] for camera in cameras], "duplicate_camera")]
+        selection = [camera["id"] for camera in cameras]
 
         def assert_invalid_sources():
-            for selection, code in cases:
-                with self.subTest(selection=selection):
-                    response = self.client.post("/api/runs/group", json={"source_ids": selection})
-                    self.assertEqual(response.status_code, 422, response.text)
-                    self.assertEqual(response.json()["detail"]["code"], code)
+            response = self.client.post("/api/runs/batch", json={"source_ids": selection})
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "duplicate_camera")
 
         with patch.object(self.app.state.runs.components, "required_assets", return_value=[self.root / "missing.onnx"]):
             assert_invalid_sources()
-            response = self.client.post("/api/runs/group", json={"source_ids": [source["id"] for source in self.sources]})
+            response = self.client.post("/api/runs/batch", json={"source_ids": [source["id"] for source in self.sources]})
             self.assertEqual(response.status_code, 503, response.text)
             self.assertEqual(response.json()["detail"]["code"], "model_not_found")
         self.assertEqual(self.instances, [])
         self.release = self.gate()
-        group = self.start_group()
+        group = self.start_batch()
         self.assertTrue(all(instance.entered.wait(timeout=2) for instance in self.wait_instances()))
         assert_invalid_sources()
         self.assertEqual(self.app.state.runs.batch_snapshot()["id"], group["id"])
@@ -227,7 +184,7 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
         cameras = [self.client.post("/api/sources/cameras", json={"name": f"live-{index}", "device": index}).json()
                    for index in range(2)]
         with patch("server.services.runs.consumer.CameraSpoolProducer", camera_producer(500.25)):
-            group = self.start_group(cameras)
+            group = self.start_batch(cameras)
             runs = self.finish(group)
         identity = self.identities[0]
         self.assertTrue(all(run.snapshot()["state"] == "completed" for run in runs))
@@ -236,12 +193,43 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
         self.assertTrue(all(run.metadata_for(1)["source_timestamp"] == .125 for run in runs))
         self.assertEqual(identity.close_calls, 1)
 
+    def test_completed_fast_camera_does_not_expire_a_lagging_cameras_frame_ids(self):
+        release_slow = self.gate()
+        base_producer = camera_producer(0)
+
+        class UnevenCamera(base_producer):
+            def __init__(self, target, *args, **kwargs):
+                super().__init__(target, *args, **kwargs)
+                self.slow = target == 1
+
+            def packets(self):
+                if self.slow and not release_slow.wait(timeout=5):
+                    raise TimeoutError("Slow input did not resume")
+                times = [60, 60.1, 60.2] if self.slow else [100]
+                for i, observed in enumerate(times):
+                    yield FramePacket(i, i / 10, np.zeros((48, 64, 3), dtype=np.uint8), observed)
+                yield InputSegmentComplete(len(times))
+                yield InputComplete(len(times))
+
+        cameras = [self.camera(f"camera-{i}", i) for i in range(2)]
+        with patch("server.services.runs.consumer.CameraSpoolProducer", UnevenCamera):
+            group = self.start_batch(cameras)
+            fast, slow = [self.app.state.runs.get(item["id"]) for item in group["runs"]]
+            fast.thread.join(timeout=2)
+            self.assertFalse(fast.thread.is_alive())
+            release_slow.set()
+            self.finish(group)
+        self.assertEqual(slow.snapshot()["state"], "completed")
+        ids = [slow.metadata_for(i)["persons"][0]["global_id"] for i in (1, 2, 3)]
+        self.assertIsNotNone(ids[0])
+        self.assertEqual(ids, [ids[0]] * 3)
+
     def test_camera_group_rejects_missing_capture_clock_without_guessing_from_source_time(self):
         cameras = [self.client.post("/api/sources/cameras", json={"name": f"live-{index}", "device": index}).json()
                    for index in range(2)]
         with patch("server.services.runs.consumer.CameraSpoolProducer", camera_producer(None)), \
                 self.assertLogs("server.services.runs.consumer", level="ERROR"):
-            group = self.start_group(cameras)
+            group = self.start_batch(cameras)
             runs = self.finish(group)
         identity = self.identities[0]
         self.assertEqual(identity.observations, [])
@@ -251,45 +239,6 @@ class TrackingGroupTests(SourceBatchFixture, unittest.TestCase):
             self.assertEqual(run.snapshot()["error"]["code"], "capture_timestamp_missing")
             self.assertEqual(run.snapshot()["processed_frames"], 0)
             self.assertIsNone(run.metadata_for(1))
-
-    def test_stopping_camera_group_stops_both_captures_and_drains_each_tail(self):
-        self.release = self.gate()
-        base_producer = camera_producer(500)
-
-        class DrainingCamera(base_producer):
-            def run(self):
-                if self.on_opened:
-                    self.on_opened(InputOpened(30, 64, 48))
-                self.capture_stop_event.wait(timeout=5)
-                self.done_event.set()
-
-            def packets(self):
-                for index in range(3):
-                    if index and not self.done_event.wait(timeout=2):
-                        raise TimeoutError("Camera stop did not flush input")
-                    yield FramePacket(index, index / 30,
-                                      np.full((48, 64, 3), (0, 0, 255), dtype=np.uint8),
-                                      capture_timestamp=500 + index / 30)
-                yield InputSegmentComplete(3)
-                yield InputComplete(3)
-
-        cameras = [self.client.post("/api/sources/cameras", json={"name": f"live-{index}", "device": index}).json()
-                   for index in range(2)]
-        with patch("server.services.runs.consumer.CameraSpoolProducer", DrainingCamera):
-            group = self.start_group(cameras)
-            self.assertTrue(all(instance.entered.wait(timeout=2) for instance in self.wait_instances()))
-            response = self.client.post("/api/runs/group/stop")
-            self.assertEqual(response.status_code, 200, response.text)
-            for run in self.app.state.runs.runs.values():
-                self.assertTrue(run.capture_stop_event.is_set())
-                self.assertFalse(run.stop_event.is_set())
-            self.release.set()
-            runs = self.finish(group)
-        for run in runs:
-            self.assertEqual(run.snapshot()["state"], "stopped")
-            self.assertEqual(run.snapshot()["processed_frames"], 3)
-            self.assertIsNotNone(run.metadata_for(3))
-        self.assertTrue(all(len(instance.timestamps) == 3 for instance in self.instances))
 
     def test_camera_input_reader_preserves_capture_clock_separately_from_source_origin(self):
         directory = self.settings.runtime_path / "input-cache" / "clock-test"

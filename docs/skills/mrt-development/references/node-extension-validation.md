@@ -25,7 +25,7 @@
 
 1. 先開啟既有工作台，再建立套件；點「更多 → 重新載入節點」（`POST /api/pipeline/reload`）。確認 catalog 與節點面板增加該 `kind`，名稱及欄位文案正確，磁碟設定未被改寫；不重啟後端或重建前端。
 2. 從面板新增節點，以自動產生的表單填入非預設 `marker` 與 `scale`。確認預設、型別、範圍及翻譯均來自套件宣告。
-3. 以工作台的具名接點把探針插入既有分析路徑，例如 `threat_events.analysis → 探針.analysis → embedding_identity.analysis`，保留 Re-ID 的 features 接線與原本最終輸出；實際節點 ID 取自當前草稿。確認型別相容，且探針是 `outputs.analysis` 的祖先，否則不會執行。
+3. 以工作台的具名接點把探針插入既有分析路徑，預設流程可將 `identity.analysis` 接到探針，再將探針的 `analysis` 接到 `policy.analysis`。自訂流程依草稿內的節點 ID 接線。保留原有 `features`、`actions` 與最終輸出，確認型別相容，且探針是 `outputs.analysis` 的祖先。
 4. 以當前有效 revision 與其餘合法的流程，透過公開設定 API 送出非法設定，例如空 `marker`、`scale=10`；應回覆 422 且錯誤指向對應欄位，原設定及可執行圖維持不變。409、其他圖錯誤或僅前端阻擋均不足以證明此項驗證有效。
 5. 套用合法草稿，以服務回傳的 revision 呼叫 `PUT /api/pipeline`；確認成功保存的設定及接線與草稿一致。重新載入 catalog 本身不會替換已套用的執行圖。
 

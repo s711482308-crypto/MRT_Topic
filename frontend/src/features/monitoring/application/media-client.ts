@@ -7,6 +7,11 @@ import { VideoPresentation } from "./video-presentation";
 const PEER_DISCONNECTED_GRACE_MS = 3000;
 const RETRY_DELAY_MS = 3000;
 const MAX_ATTEMPTS = 3;
+
+export function isMediaActive(state: MediaConnectionState): boolean {
+  return state === "connecting" || state === "connected" || state === "buffering";
+}
+
 export class RunMediaClient {
   private peer: RTCPeerConnection | null = null;
   private controller: AbortController | null = null;
@@ -70,7 +75,7 @@ export class RunMediaClient {
         try {
           const payload = JSON.parse(event.data);
           if (payload?.type === "playback-ended" && payload.run_id === runId) {
-            if (this.completion.request(payload, runId, clock, this.firstFrameAcknowledged)) {
+            if (this.completion.request(payload, runId, clock) && this.isCurrent(generation)) {
               this.terminalRequested = true;
               this.presentation.clearFps();
               this.clearRetryTimer();
@@ -90,7 +95,7 @@ export class RunMediaClient {
       peer.ontrack = (event) => {
         if (!this.isCurrent(generation) || event.track.kind !== "video") return;
         this.video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
-        // A hidden video can suppress the only primed frame's presentation callback.
+        // Clear old frame metadata before this track's first presentation callback.
         this.presentFrame(null);
         if (!this.isCurrent(generation)) return;
         const framesCurrent = this.presentation.start((timestamp) => {
@@ -160,7 +165,6 @@ export class RunMediaClient {
     try { this.clockChannel.send(JSON.stringify({ type: "first-frame-presented" })); }
     catch { this.fail("clock_unavailable", generation); return; }
     this.firstFrameAcknowledged = true;
-    this.completion.firstFramePresented();
   }
 
   private presentationPts(timestamp: number | undefined, generation: number): number | null {

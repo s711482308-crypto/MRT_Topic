@@ -7,8 +7,7 @@ from .config import OnnxReIDConfig, ReIDModelConfig
 
 
 class LegacyOnnxReIDConfig(OnnxReIDConfig):
-    model: ReIDModelConfig = Field(default_factory=ReIDModelConfig,
-                                  json_schema_extra={"title_key": "nodes.onnx_reid.model"})
+    model: ReIDModelConfig = Field(default_factory=ReIDModelConfig)
 
     @model_validator(mode="before")
     @classmethod

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 from bisect import bisect_right
 from pathlib import Path
 
+from ..core.config import DEFAULT_CAMERA_RESERVE_MB
 from ..types.stream import CameraChunk, CameraChunkState
 from .camera_reader import CameraInputReader
 
@@ -16,14 +18,32 @@ logger = logging.getLogger(__name__)
 class CameraInputStore:
     """Index completed input chunks; construction creates no files or decoders."""
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, *, reserve_mb: int = DEFAULT_CAMERA_RESERVE_MB):
         self.directory = Path(directory).resolve()
+        self._reserve_bytes = reserve_mb * 1024 * 1024
+        self._free_bytes = None
+        self._reserve_reached = False
+        self._retained_bytes = 0
+        self._sealed_seconds = 0.0
         self._lock = threading.RLock()
         self._chunks = {}
         self._starts = []
         self._registered_frames = 0
         self._released_sequence = 0
         self._capture_finished = False
+
+    def has_capture_space(self) -> bool:
+        free = shutil.disk_usage(self.directory).free
+        with self._lock:
+            self._free_bytes = free
+            self._reserve_reached = free <= self._reserve_bytes
+            return not self._reserve_reached
+
+    def storage_status(self, analyzed_seconds: float | None) -> dict:
+        with self._lock:
+            return dict(retained_bytes=self._retained_bytes, free_bytes=self._free_bytes,
+                        reserve_reached=self._reserve_reached,
+                        backlog_seconds=round(max(0., self._sealed_seconds - (analyzed_seconds or 0.)), 3))
 
     def register(self, chunk: CameraChunk):
         if (type(chunk.first_index) is not int or chunk.first_index < 0
@@ -38,6 +58,8 @@ class CameraInputStore:
             self._chunks[chunk.first_index] = CameraChunkState(chunk)
             self._starts.append(chunk.first_index)
             self._registered_frames += chunk.frame_count
+            self._retained_bytes += chunk.size_bytes
+            self._sealed_seconds = chunk.end_seconds
 
     def reader(self) -> CameraInputReader:
         return CameraInputReader(self)
@@ -107,11 +129,18 @@ class CameraInputStore:
         # Retire the index while locked, then perform filesystem work without
         # holding up the capture worker registering another completed chunk.
         for chunk in chunks:
+            remaining = 0
             for path in (chunk.path, chunk.timing_path):
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
                     logger.warning("Played camera input was retained: %s", path, exc_info=True)
+                    try:
+                        remaining += path.stat().st_size
+                    except OSError:
+                        remaining = chunk.size_bytes
+            with self._lock:
+                self._retained_bytes -= max(0, chunk.size_bytes - remaining)
         self._cleanup_directory()
 
     def _cleanup_directory(self):

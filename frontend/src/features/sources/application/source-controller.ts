@@ -35,7 +35,7 @@ export function createSourceController(callbacks: SourceCallbacks): SourceContro
     try {
       await api(`/api/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
       applySources(sources.filter((source) => source.id !== id));
-      callbacks.removed(id);
+      callbacks.resync();
     } catch (error) { callbacks.error(error); reconcileUnknownOutcome(error); }
     finally { deleting = false; callbacks.changed(); }
   }

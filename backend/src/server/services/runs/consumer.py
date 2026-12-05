@@ -186,6 +186,6 @@ class RunConsumer:
                         run.data.update(state="failed", error=dict(code="incomplete_analysis", detail="incomplete_analysis"))
                     else:
                         run.data["total_frames"] = index
-                        if not camera:
-                            run.data["video_seconds"] = round(index / source["fps"], 3)
+                        if not camera and source.get("duration_seconds") is not None:
+                            run.data["video_seconds"] = max(run.data["video_seconds"], source["duration_seconds"])
                         run._sync_playback()

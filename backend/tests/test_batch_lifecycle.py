@@ -232,7 +232,7 @@ class BatchLifecycleTests(SourceBatchFixture, unittest.TestCase):
             self.assert_closed_job(job)
             self.assert_closed_identity(identity)
 
-    def test_legacy_group_finish_drains_mixed_camera_tail_until_all_readers_release(self):
+    def test_graceful_camera_finish_drains_mixed_camera_tail_until_all_readers_release(self):
         document = self.client.get("/api/pipeline").json()
         document["configuration"]["playback"].update(segment_seconds=.1, ready_segments=4, prebuffer_segments=1)
         applied = self.client.put("/api/pipeline", json={"configuration": document["configuration"], "revision": document["revision"]})
@@ -246,9 +246,8 @@ class BatchLifecycleTests(SourceBatchFixture, unittest.TestCase):
             batch = self.start_batch(videos + cameras)
             self.assertTrue(all(node.entered.wait(timeout=2) for node in self.wait_instances(6)))
             self.assertTrue(all(capture.captured.wait(timeout=2) for capture in captures.values()))
-            response = self.client.post("/api/runs/group/stop")
-            self.assertEqual(response.status_code, 200, response.text)
             for run in manager.runs.values():
+                manager.stop(run.data["id"])
                 camera = run.data["input"]["kind"] == "camera"
                 self.assertEqual(run.capture_stop_event.is_set(), camera)
                 self.assertEqual(run.stop_event.is_set(), not camera)

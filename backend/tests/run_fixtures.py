@@ -5,10 +5,9 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-import cv2
 import numpy as np
 from fastapi.testclient import TestClient
-from runtime_fixtures import ensure_fixture_assets, runtime_settings
+from runtime_fixtures import ensure_fixture_assets, runtime_settings, write_test_video
 from server.app import create_app
 from server.types.contracts import AnalysisResult
 from server.types.runs import ACTIVE_STATES
@@ -40,6 +39,9 @@ class _Capture:
     def isOpened(self):
         return True
 
+    def get(self, property_id):
+        return 0.0
+
     def read(self):
         if self.remaining:
             self.remaining -= 1
@@ -62,21 +64,11 @@ class RunFixture:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.settings = runtime_settings(self.root)
-        self.model_path = self.root / "nodes" / "yolo_detection" / "resources" / "yolo26n.pt"
-        self.model_path.parent.mkdir(parents=True, exist_ok=True)
-        self.model_path.write_text("fake model", encoding="utf-8")
         self.app = create_app(self.settings, analyzer_factory=_Analyzer)
         ensure_fixture_assets(self.app)
         self.client = TestClient(self.app)
         self.client.__enter__()
-        video = self.root / "fixture.avi"
-        writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 30, (64, 48))
-        self.assertTrue(writer.isOpened())
-        try:
-            for _ in range(6):
-                writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
-        finally:
-            writer.release()
+        video = write_test_video(self.root / "fixture.avi")
         response = self.client.post("/api/sources", files={"file": ("fixture.avi", video.read_bytes())})
         self.assertEqual(response.status_code, 201, response.text)
         self.source = self.app.state.sources.get(response.json()["id"])

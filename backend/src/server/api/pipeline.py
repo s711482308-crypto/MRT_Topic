@@ -1,26 +1,21 @@
 """Configured provider graph editing endpoints."""
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter
 
 from ..types.requests import ReplacePipeline
+from . import NoStoreRoute
 
 
 def pipeline_router(service) -> APIRouter:
-    router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
+    router = APIRouter(prefix="/api/pipeline", tags=["pipeline"], route_class=NoStoreRoute)
 
     @router.get("")
-    def pipeline_configuration(response: Response):
-        response.headers["Cache-Control"] = "no-store"
+    @router.post("/reload", name="reload_nodes")
+    def pipeline_configuration():
         return service.pipeline_configuration()
 
     @router.put("")
-    def replace_pipeline(payload: ReplacePipeline, response: Response):
-        response.headers["Cache-Control"] = "no-store"
+    def replace_pipeline(payload: ReplacePipeline):
         return service.replace_pipeline(payload.configuration, payload.revision)
-
-    @router.post("/reload")
-    def reload_nodes(response: Response):
-        response.headers["Cache-Control"] = "no-store"
-        return service.pipeline_configuration()
 
     return router

@@ -89,6 +89,8 @@ def main():
         print(json.dumps(check_dependencies(args.dev)))
         return
 
+    # Yield idle Intel OpenMP workers between CPU YOLO and ONNX calls.
+    os.environ.setdefault("KMP_BLOCKTIME", "1")
     import uvicorn
 
     # Windows Proactor can leave pending UDP writes waiting forever on close.

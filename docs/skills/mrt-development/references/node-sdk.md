@@ -57,7 +57,7 @@ __all__ = ["MyNode"]
 
 一般邏輯節點使用 `FunctionNode`，只宣告 `kind`、`output_port` 與有型別註解的 `detect`。SDK 從具名參數產生輸入接點，從回傳型別產生單一輸出；有預設值的參數可省略接線。沒有設定時沿用空設定，有設定才加 `config_type`。不必另寫輸入 dataclass、泛型或轉接方法。
 
-多輸入也直接寫成參數，模型仍由明確接線取得；實際範例見 [YoloDetectionNode](../../../../nodes/yolo_detection/node.py) 的 `frame`／`model`。節點把資料交給 [detector](../../../../nodes/yolo_detection/detector.py)，演算法回傳已組裝好的 `DetectionBatch`。
+多輸入也直接寫成參數，模型由明確接線取得。範例是 [ObjectDetectionNode](../../../../nodes/object_detection/node.py) 的 `frame`／`model`。節點把資料交給 [detector](../../../../nodes/object_detection/detector.py)，演算法回傳 `DetectionBatch`。
 
 參數及回傳須為具體 Python 型別；不接受缺少型別、`Any`、位置限定參數、`*args`、`**kwargs` 或非同步運算。參數預設值限型別相符的不可變純量，浮點數須有限；可變狀態放在節點實體或設定，不能透過函式預設值跨來源共用。宣告在載入時解析，不能在此階段建立模型。資源節點使用 `ModelProviderNode`；多輸出或特殊資料轉接再使用進階的 `WorkflowNode`。
 
@@ -79,7 +79,7 @@ __all__ = ["MyNode"]
 | `prepare()`／`close()` | 延遲取得資源與釋放資源；close 也需處理部分 prepare 失敗 |
 | `metrics()`／`action_status()` | 回傳已計算的執行狀態，不重做推論 |
 | `scope` | `source`／`group` 生命週期宣告；隔離、共享及釋放規則見 [生命週期](runtime-lifecycle.md) |
-| `capabilities` | 該節點提供的能力，隨實際分析祖先圖彙整 |
+| `capabilities_for(config)` | 回傳有效設定的能力，預設使用類別宣告的 `capabilities`，服務從實際分析祖先圖彙整 |
 
 `execute(inputs)` 保留接點、缺值及型別驗證，再呼叫本節點的 `detect`；圖執行器另外檢查來源影格身分。`FunctionNode` 的直接呼叫使用具名輸入 dict；進階 `WorkflowNode` 的直接呼叫使用其 `InputT`。既有 typed `WorkflowNode` 與覆寫 `execute(dict) -> dict` 的外部節點維持相容。
 
@@ -131,7 +131,8 @@ class LogicSettings(NodeConfig):
 
 | 模型節點 → handle | 模型設定擁有者 | 下游邏輯設定 |
 | --- | --- | --- |
-| `yolo_model` → `DetectionModel` | [YoloModelConfig](../../../../nodes/yolo_detection/config.py)：權重、輸入尺寸、裝置、執行緒 | `yolo_detection`：confidence、labels、motion |
+| `yolo_model` → `DetectionModel` | [YoloModelConfig](../../../../nodes/yolo_detection/config.py) 管理權重、輸入尺寸與裝置 | `object_detection` 設定 confidence、labels、motion |
+| `rtmdet_person_model` → `DetectionModel` | [RTMDet-m person](../../../../nodes/rtmdet_person/) 管理 ONNX 權重、裝置與 session 執行緒 | `object_detection` 選取 `person`，管理信心門檻、光流與倒地補框 |
 | `action_model` → `ActionModel` | [ActionModelConfig](../../../../nodes/onnx_action/config.py)：權重、標籤及部署檔 | `onnx_action`：時序排程、推論間隔、結果期限及判斷參數 |
 | `reid_model` → `EmbeddingModel` | [ReIDModelConfig](../../../../nodes/onnx_reid/config.py)：權重、部署及執行緒 | `onnx_reid`：批次及裁切策略；身分關聯仍由 `embedding_identity` 擁有 |
 
@@ -166,7 +167,7 @@ self.worker.close()
 
 ### 舊宣告相容
 
-舊 `yolo_detection`、`onnx_action`、`onnx_reid` 宣告沒有顯式 model 接線且含可辨識的舊模型／硬體欄位時，由各套件 `compat.py` 的舊設定型別及 `normalize_legacy` 解析平面或巢狀設定。邏輯節點只以 `normalize_spec = staticmethod(normalize_legacy)` 掛接，再以 SDK [split_model_spec](../../../../backend/src/server/nodes/model_specs.py) 展開為模型節點及邏輯節點。原邏輯 ID、既有資料接線及分析端點保留；新增模型 ID 會避開既有 ID，邏輯的 `model` 接點改接新增提供者。標準邏輯設定缺少 model 接線仍是圖錯誤，不自動補接預設模型。
+已保存的偵測流程請將 `yolo_detection` 改為 `object_detection`，把模型設定放在對應的模型提供者，並接上 `model`。舊 `yolo_model` 設定請移除 `torch_threads`。舊 `onnx_action`、`onnx_reid` 宣告含可辨識的模型設定且未接 model 時，由各套件 `compat.py` 透過 SDK [split_model_spec](../../../../backend/src/server/nodes/model_specs.py) 展開為模型節點及邏輯節點。原邏輯 ID、既有資料接線及分析端點保留。新增模型 ID 會避開既有 ID，`model` 接到新增的提供者。標準邏輯設定缺少 model 接線時由圖驗證回報。
 
 已有顯式 model 接線時不再展開；新的標準邏輯 Schema 不接受內嵌模型資源或重複的舊欄位，不能讓兩份模型設定互相覆寫。舊欄位分組仍用 `NodeConfig.group_settings` 拒絕同一值的新舊重複指定。正規化可重複執行且不載入模型、不寫原檔；無效草稿保留供修復，正式驗證仍拒絕錯誤，保存交易見架構契約。
 
@@ -193,6 +194,8 @@ self.worker.close()
 }
 ```
 
-此物件放在 [pipeline.json](../../../../assets/backend/pipeline.json) 的 `workflow`。`node_id: null` 指根來源，其他值引用上游節點 ID；分析端點必須是 `FrameAnalysis`。UI 依完整接線推定末端，部署仍保存明確的 `outputs.analysis`。
+此物件放在 [pipeline.json](../../../../assets/backend/pipeline.json) 的 `workflow`。`node_id: null` 指根來源，其他值引用上游節點 ID。分析端點須產出 `FrameAnalysis` 或其子類，且能經接線回溯影格來源。catalog 的 `output_ports[].is_analysis` 由後端依型別判定。UI 保留明訂的 `outputs.analysis`，允許切換到有效的上游分析端點。未指定端點時，可在套用時以唯一完整末端補上。
 
-`NodeContext` 提供包內資源解析，以及本次工作 `confidence`、`frame_stride`、`device`。模型及時序狀態留在本工作擁有的演算法／資源實例，不能跨工作保存。演算法入口參考 [YOLO](../../../../nodes/yolo_detection/detector.py)、[動作辨識](../../../../nodes/onnx_action/recognizer.py) 及 [Re-ID](../../../../nodes/onnx_reid/encoder.py)；Re-ID 權重／前處理簽章與替換注意事項集中於 [模型說明](../../../../nodes/onnx_reid/resources/README.md)。
+已知來源名單的批次還會向節點提供 `NodeContext.source_progress`。呼叫 `observe(source_id, timestamp)` 取得同時鐘域活躍來源的最新觀測時間副本，尚未送入首幀的來源進度為負無窮大。工作管理器會在來源結束後將它移出。由節點根據這份快照決定本地或跨來源狀態的到期時間；未提供來源名單時此欄位為 `None`。
+
+`NodeContext` 提供包內資源解析及本次工作的 `confidence`、`frame_stride`、`device`、`source_count`。`source_count` 是啟動時已知的同時鐘域來源數，自行組合的工作預設為 `None`，表示來源數未知。模型及時序狀態留在本工作擁有的演算法／資源實例，不能跨工作保存。演算法入口見[通用偵測](../../../../nodes/object_detection/detector.py)、[動作辨識](../../../../nodes/onnx_action/recognizer.py)及 [Re-ID](../../../../nodes/onnx_reid/encoder.py)。Re-ID 權重、前處理簽章與替換注意事項見[模型說明](../../../../nodes/onnx_reid/resources/README.md)。

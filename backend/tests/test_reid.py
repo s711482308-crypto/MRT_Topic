@@ -12,8 +12,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
+from PIL import Image
+from server.nodes import FrameInput, PersonTracks
 
-from nodes.onnx_reid.encoder import OnnxReIDEncoder
+from nodes.onnx_reid.encoder import (
+    OnnxReIDEncoder,
+    PersonFeatureEncoder,
+)
 
 ASSETS = Path(__file__).resolve().parents[2] / "nodes" / "onnx_reid" / "resources"
 MODEL = ASSETS / "reid-osnet-x0_25-msmt17.onnx"
@@ -66,7 +71,9 @@ class ReIDTests(unittest.TestCase):
         encoder.prepare()
         factory.assert_called_once()
         self.assertEqual(factory.call_args.kwargs["providers"], ["CPUExecutionProvider"])
-        self.assertFalse(factory.call_args.kwargs["sess_options"].enable_profiling)
+        options = factory.call_args.kwargs["sess_options"]
+        self.assertFalse(options.enable_profiling)
+        self.assertEqual(options.get_session_config_entry("session.intra_op.allow_spinning"), "0")
         self.assertEqual(encoder.status()["state"], "ready")
         self.assertEqual(encoder.status()["model_signature"], encoder.model_signature)
         signature = encoder.model_signature
@@ -90,6 +97,21 @@ class ReIDTests(unittest.TestCase):
         np.testing.assert_array_equal(frame, original)
         self.assertAlmostEqual(float(np.linalg.norm(vectors[1])), 1, places=6)
 
+    def test_batch_preprocessing_matches_reference_resize_for_different_crops(self):
+        encoder, session, _ = self.encoder()
+        frame = np.random.default_rng(3).integers(0, 256, size=(70, 91, 3), dtype=np.uint8)
+        boxes = [(3, 1, 30, 35), (35, 2, 90, 65)]
+        encoder.encode(frame, [dict(id=index, bbox=box) for index, box in enumerate(boxes)])
+
+        mean = np.array([.485, .456, .406], dtype=np.float32)
+        deviation = np.array([.229, .224, .225], dtype=np.float32)
+        for actual, (left, top, right, bottom) in zip(session.batches[0], boxes):
+            rgb = Image.fromarray(frame[top:bottom, left:right, ::-1])
+            resized = np.asarray(rgb.resize((128, 256), Image.Resampling.BILINEAR), dtype=np.float32)
+            expected = (resized / np.float32(255) - mean) / deviation
+            np.testing.assert_array_equal(actual, expected.transpose(2, 0, 1))
+        encoder.close()
+
     def test_crops_are_batched_and_vectors_are_independent_normalized_arrays(self):
         encoder, session, _ = self.encoder(batch_size=2)
         vectors = encoder.encode(*people(5))
@@ -102,6 +124,69 @@ class ReIDTests(unittest.TestCase):
         vectors[1][0] = 100
         self.assertNotEqual(vectors[2][0], 100)
         encoder.close()
+
+    def test_torso_crop_has_its_own_signature_and_respects_batch_size(self):
+        model, session, _ = self.encoder()
+        encoder = PersonFeatureEncoder(model, batch_size=2, torso_features=True)
+        frame, persons = people(3)
+        frame[:] = np.random.default_rng(8).integers(0, 256, size=frame.shape, dtype=np.uint8)
+        original = frame.copy()
+        source = FrameInput(frame, 0., "camera")
+        result = encoder.encode_tracks(PersonTracks(source, persons))
+        self.assertIs(result.frame, source)
+        self.assertEqual(result.model_signature, model.model_signature + ":torso-rgb-v1")
+        self.assertEqual(set(result.vectors), {1, 2, 3})
+        self.assertEqual(set(result.torso_vectors), {1, 2, 3})
+        self.assertEqual([len(batch) for batch in session.batches], [2, 1, 2, 1])
+
+        crop = Image.fromarray(frame[6:45, 2:30, ::-1])
+        rgb = np.asarray(crop.resize((128, 256), Image.Resampling.BILINEAR), dtype=np.float32)
+        mean = np.array([.485, .456, .406], dtype=np.float32)
+        deviation = np.array([.229, .224, .225], dtype=np.float32)
+        expected = (rgb / np.float32(255) - mean) / deviation
+        np.testing.assert_array_equal(session.batches[2][0], expected.transpose(2, 0, 1))
+        np.testing.assert_array_equal(frame, original)
+        self.assertNotIn(":torso-rgb-v1", model.model_signature)
+
+        session.batches.clear()
+        self.assertEqual(set(encoder.encode(frame, persons)), {1, 2, 3})
+        self.assertEqual([len(batch) for batch in session.batches], [2, 1])
+        model.close()
+
+    def test_missing_torso_evidence_keeps_valid_primary_features(self):
+        model, session, _ = self.encoder()
+        frame, persons = people()
+        source = FrameInput(frame, 0., "camera")
+        tracks = PersonTracks(source, persons)
+        standard = PersonFeatureEncoder(model).encode_tracks(tracks)
+        self.assertEqual(standard.model_signature, model.model_signature)
+        self.assertEqual(standard.torso_vectors, {})
+
+        encoder = PersonFeatureEncoder(model, torso_features=True, minimum_crop_height=50)
+        result = encoder.encode_tracks(tracks)
+        self.assertEqual(set(result.vectors), {1})
+        self.assertEqual(result.torso_vectors, {})
+        self.assertEqual([len(batch) for batch in session.batches], [1, 1])
+        model.close()
+
+    def test_continued_tracks_skip_both_crops_and_leave_regular_tracks_available(self):
+        model, session, _ = self.encoder()
+        encoder = PersonFeatureEncoder(model, torso_features=True)
+        frame, persons = people(3)
+        frame[:, :32] = 0
+        frame[:, 32:64] = 255
+        persons[0].update(id=3, tracking_continuation=True)
+        persons[1]["detection_recovered"] = True
+        source = FrameInput(frame, 0., "camera")
+        continued = encoder.encode_tracks(PersonTracks(source, persons[:2]))
+        self.assertEqual((continued.vectors, continued.torso_vectors, session.batches), ({}, {}, []))
+        result = encoder.encode_tracks(PersonTracks(source, persons))
+        self.assertEqual((set(result.vectors), set(result.torso_vectors)), ({3}, {3}))
+        self.assertEqual([len(batch) for batch in session.batches], [1, 1])
+        expected = (np.array([30, 20, 10], np.float32) / 255 - [.485, .456, .406]) / [.229, .224, .225]
+        for batch in session.batches:
+            np.testing.assert_allclose(batch[0, :, 100, 50], expected, rtol=1e-6)
+        model.close()
 
     def test_invalid_crops_duplicate_or_noninteger_ids_are_unavailable(self):
         encoder, _, factory = self.encoder()

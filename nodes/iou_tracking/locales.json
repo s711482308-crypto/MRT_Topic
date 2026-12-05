@@ -1,7 +1,9 @@
 {
   "zh-TW": {
     "nodes.iou_tracking.title": "IoU 人物追蹤",
+    "nodes.local_appearance.title": "交會與遮擋 ID 校正",
     "nodes.iou_tracking.category": "追蹤",
+    "nodes.iou_tracking.minimum_new_confidence": "建立人物 ID 的最低信心",
     "nodes.iou_tracking.minimum_iou": "最低 IoU",
     "nodes.iou_tracking.max_absence_seconds": "追蹤保留秒數",
     "nodes.iou_tracking.person_labels": "人物標籤",
@@ -9,7 +11,9 @@
   },
   "en": {
     "nodes.iou_tracking.title": "Local person tracking",
+    "nodes.local_appearance.title": "Local ID correction after occlusion",
     "nodes.iou_tracking.category": "Tracking",
+    "nodes.iou_tracking.minimum_new_confidence": "Minimum confidence to start a track",
     "nodes.iou_tracking.minimum_iou": "Minimum IoU",
     "nodes.iou_tracking.max_absence_seconds": "Track retention (seconds)",
     "nodes.iou_tracking.person_labels": "Person labels",

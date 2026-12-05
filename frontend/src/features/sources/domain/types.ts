@@ -1,20 +1,17 @@
 import type { CameraSourceRequest, Source } from "../../../shared/types/api";
 
 export interface SourceContext {
-  activeSourceId: string | null;
-  runActive: boolean;
-  playing?: boolean;
   maxUploadMb: number;
-  activeSourceIds?: string[];
-  playingSourceIds?: string[];
-  selectionLocked?: boolean;
+  videoExtensions: readonly string[];
+  activeSourceIds: readonly string[];
+  playingSourceIds: readonly string[];
+  selectionLocked: boolean;
 }
 
 export interface SourceCallbacks {
   changed: () => void;
   clearError: () => void;
   error: (error: unknown) => void;
-  removed: (id: string) => void;
   resync: () => void;
 }
 

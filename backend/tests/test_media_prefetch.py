@@ -5,17 +5,48 @@ import threading
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 from aiortc.codecs.vpx import Vp8Encoder
 from aiortc.mediastreams import MediaStreamError
 from media_fixtures import AnalyzedRun, MetadataChannel, RunRegistry
+from server.input.video import FileFrameReader
 from server.media.peers import PeerManager
 from server.media.playback_reader import PlaybackReader
 from server.media.video import BufferedVideoTrack
 
 
 class PrefetchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_closing_a_late_viewer_cancels_ordinal_scan_after_current_grab(self):
+        entered, release = threading.Event(), threading.Event()
+        capture = Mock()
+
+        def grab():
+            entered.set()
+            if not release.wait(timeout=2):
+                raise TimeoutError("Test did not release the current native grab")
+            return True
+
+        capture.grab.side_effect = grab
+        with patch("server.input.video.open_capture", return_value=capture):
+            reader = PlaybackReader(lambda: FileFrameReader("input.mp4"))
+            reading = asyncio.create_task(reader.read(10_000))
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+                reader.close()
+                capture.release.assert_not_called()
+                release.set()
+                with self.assertRaisesRegex(RuntimeError, "cancelled"):
+                    await asyncio.wait_for(reading, 1)
+                await reader.wait_closed()
+                capture.grab.assert_called_once()
+                capture.release.assert_called_once()
+            finally:
+                release.set()
+                reader.close()
+                await reader.wait_closed()
+
     async def test_slow_boundary_prefetch_preserves_frames_and_does_not_block_another_source(self):
         run, channel = AnalyzedRun(), MetadataChannel()
         run.data["state"] = "completed"

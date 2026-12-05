@@ -10,7 +10,7 @@ from server.services.pipeline import PipelineService
 PACKAGE = '''from server.nodes import (AnalysisResult, DetectionBatch, FrameAnalysis,
     FrameInput, NodeConfig, PersonFeatures, PersonTracks, WorkflowNode)
 from pydantic import Field
-from nodes.yolo_detection.node import YoloDetectionNode
+from nodes.object_detection.node import ObjectDetectionNode
 from nodes.onnx_action.node import OnnxActionNode
 from nodes.onnx_reid.node import OnnxReIDNode
 from nodes.yolo_detection.model_node import YoloModelNode
@@ -20,8 +20,8 @@ from nodes.onnx_reid.model_node import ReIDModelNode
 def _no_construction(*args, **kwargs):
     raise AssertionError("Catalog and settings validation must not construct nodes or models")
 
-class SettingsYolo(YoloDetectionNode):
-    kind = "settings_yolo"
+class SettingsDetection(ObjectDetectionNode):
+    kind = "settings_detection"
     __init__ = _no_construction
 
 class SettingsAction(OnnxActionNode):
@@ -82,7 +82,7 @@ class SettingsAlias(WorkflowNode[FrameInput, FrameAnalysis]):
     def detect(self, frame):
         return FrameAnalysis(frame, AnalysisResult([], [], "unknown", frame.timestamp))
 
-__all__ = ["SettingsYolo", "SettingsAction", "SettingsReID", "SettingsYoloModel", "SettingsActionModel", "SettingsReIDModel", "SettingsRoot", "SettingsTracks", "SettingsFinal", "SettingsAlias"]
+__all__ = ["SettingsDetection", "SettingsAction", "SettingsReID", "SettingsYoloModel", "SettingsActionModel", "SettingsReIDModel", "SettingsRoot", "SettingsTracks", "SettingsFinal", "SettingsAlias"]
 '''
 
 
@@ -106,9 +106,11 @@ class NodeSettingsFixture:
                  "connections": {"frame": {"node_id": None, "port": "frame"}}},
                 {"id": "tracks", "kind": "settings_tracks", "config": {},
                  "connections": {"frame": {"node_id": None, "port": "frame"}}},
-                {"id": "detector", "kind": "settings_yolo",
-                 "config": {"model_path": "detector.pt", "confidence": .4, "motion": {"enabled": False}},
-                 "connections": {"frame": {"node_id": None, "port": "frame"}}},
+                {"id": "detector__model", "kind": "yolo_model", "config": {"path": "detector.pt"}},
+                {"id": "detector", "kind": "settings_detection",
+                 "config": {"confidence": .4, "motion": {"enabled": False}},
+                 "connections": {"frame": {"node_id": None, "port": "frame"},
+                                 "model": {"node_id": "detector__model", "port": "model"}}},
                 {"id": "actions", "kind": "settings_action",
                  "config": {"model_path": "action.onnx", "label_path": "labels.txt", "config_path": "action.json"},
                  "connections": {"analysis": {"node_id": "root", "port": "analysis"}}},

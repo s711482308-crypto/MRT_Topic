@@ -106,6 +106,8 @@ class OnnxEmbeddingModel(EmbeddingModel):
         options.inter_op_num_threads = 1
         options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         options.enable_profiling = False
+        # Yield idle OSNet workers to the other stages and sources.
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         factory = self._session_factory or ort.InferenceSession
         session = factory(str(self.model_path), sess_options=options, providers=["CPUExecutionProvider"])
         inputs, outputs = session.get_inputs(), session.get_outputs()
@@ -126,13 +128,18 @@ class OnnxEmbeddingModel(EmbeddingModel):
             self._session = self._contract = None
             self._state, self._error = "closed", None
 
-    def _preprocess(self, crop) -> np.ndarray:
+    def _preprocess(self, crops) -> np.ndarray:
         contract = self._contract
-        rgb = np.ascontiguousarray(crop[:, :, ::-1])
-        resized = Image.fromarray(rgb).resize((contract.width, contract.height), resample=Image.Resampling.BILINEAR)
-        tensor = np.asarray(resized, dtype=np.float32) / np.float32(255)
-        tensor = (tensor - np.asarray(contract.mean, dtype=np.float32)) / np.asarray(contract.std, dtype=np.float32)
-        return np.ascontiguousarray(tensor.transpose(2, 0, 1))
+        tensor = np.empty((len(crops), 3, contract.height, contract.width), dtype=np.float32)
+        for crop, planes in zip(crops, tensor):
+            # PIL resizes each channel independently. Convert BGR to RGB while
+            # writing the resized bytes into the final NCHW batch.
+            resized = Image.fromarray(crop).resize((contract.width, contract.height), resample=Image.Resampling.BILINEAR)
+            planes[:] = np.asarray(resized).transpose(2, 0, 1)[::-1]
+        tensor /= np.float32(255)
+        tensor -= np.asarray(contract.mean, dtype=np.float32)[None, :, None, None]
+        tensor /= np.asarray(contract.std, dtype=np.float32)[None, :, None, None]
+        return tensor
 
     def encode_crops(self, crops):
         """Infer one explicitly bounded crop batch, preserving unavailable positions."""
@@ -143,7 +150,7 @@ class OnnxEmbeddingModel(EmbeddingModel):
                 return []
             self.prepare()
             contract = self._contract
-            tensor = np.stack([self._preprocess(crop) for crop in crops])
+            tensor = self._preprocess(crops)
             try:
                 vectors = np.asarray(self._session.run([contract.output_name], {contract.input_name: tensor})[0])
                 if vectors.shape != (len(crops), contract.dimensions):

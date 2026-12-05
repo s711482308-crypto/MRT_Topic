@@ -42,6 +42,8 @@ def validate_model_configuration(config: dict, labels: dict[int, str]) -> list[s
         raise ValueError("unsupported_roi_coordinate_space")
     if contract.get("output_kind") != "logits":
         raise ValueError("unsupported_output_kind")
+    if type(contract.get("temporal_roi_pool", False)) is not bool:
+        raise ValueError("invalid_temporal_roi_pool")
     classes = contract["output_classes"]
     if type(classes) is not int or classes <= max(labels):
         raise ValueError("action_label_out_of_range")
@@ -80,8 +82,21 @@ def validate_model_configuration(config: dict, labels: dict[int, str]) -> list[s
     if (type(prep["roi_frame_index"]) is not int
             or not 0 <= prep["roi_frame_index"] < contract["clip_frames"]):
         raise ValueError("invalid_roi_frame_index")
+    if type(prep.get("startup_edge_padding", False)) is not bool:
+        raise ValueError("invalid_startup_edge_padding")
+    if type(prep.get("startup_midpoint_recovery", False)) is not bool:
+        raise ValueError("invalid_startup_midpoint_recovery")
+    startup_samples = prep.get("startup_interaction_samples", 0)
+    if type(startup_samples) is not int or (startup_samples and not 4 <= startup_samples < contract["clip_frames"] // 2):
+        raise ValueError("invalid_startup_interaction_samples")
     if inference["activation"] not in {"sigmoid", "softmax"}:
         raise ValueError("invalid_output_activation")
+    if type(inference.get("recent_roi_support", False)) is not bool:
+        raise ValueError("invalid_recent_roi_support")
+    if type(inference.get("early_interaction_recheck", False)) is not bool:
+        raise ValueError("invalid_early_interaction_recheck")
+    if type(inference.get("recovered_fall_recheck", False)) is not bool:
+        raise ValueError("invalid_recovered_fall_recheck")
     execution = config.get("execution", {})
     if not isinstance(execution, dict):
         raise ValueError("invalid_execution_options")
@@ -89,16 +104,16 @@ def validate_model_configuration(config: dict, labels: dict[int, str]) -> list[s
         value = execution.get(key, 1)
         if type(value) is not int or value <= 0:
             raise ValueError(f"invalid_{key}")
+    block_base = execution.get("dynamic_block_base", 0)
+    if type(block_base) is not int or block_base < 0:
+        raise ValueError("invalid_dynamic_block_base")
     if type(execution.get("allow_spinning", False)) is not bool:
         raise ValueError("invalid_allow_spinning")
     return missing_fields
 
 
-def validate_configuration(config: dict, labels: dict[int, str]) -> list[str]:
-    """Validate a model contract plus an independently supplied analysis policy."""
-    missing_fields = validate_model_configuration(config, labels)
-    if missing_fields:
-        return missing_fields
+def validate_action_policy(config: dict, labels: dict[int, str]) -> None:
+    """Validate the worker's analysis policy after applying configuration fallbacks."""
     inference = config["inference"]
     if not finite_number(inference["threshold"]) or not 0 < inference["threshold"] < 1:
         raise ValueError("invalid_action_threshold")
@@ -111,4 +126,3 @@ def validate_configuration(config: dict, labels: dict[int, str]) -> list[str]:
     if not isinstance(violence_ids, list) or not violence_ids or any(
             type(key) is not int or key not in labels for key in violence_ids):
         raise ValueError("invalid_violence_label_ids")
-    return missing_fields

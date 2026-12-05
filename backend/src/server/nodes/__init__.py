@@ -1,6 +1,6 @@
 """Public SDK for built-in and externally discovered MRT workflow nodes."""
 
-from ..types.contracts import AnalysisResult, Detection
+from ..types.contracts import AnalysisResult, Detection, is_secondary_observation
 from ..types.models import ActionModel, DetectionModel, EmbeddingModel
 from ..types.workflow import (
            DetectionBatch,
@@ -17,4 +17,4 @@ from .model_worker import ModelWorker
 
 __all__ = ["WorkflowNode", "FunctionNode", "ModelProviderNode", "ModelWorker", "InputT", "OutputT", "NodeConfig", "NodeContext", "FrameInput", "DetectionBatch",
            "PersonTracks", "PersonFeatures", "FrameAnalysis", "AnalysisResult", "Detection",
-           "DetectionModel", "ActionModel", "EmbeddingModel", "split_model_spec"]
+           "DetectionModel", "ActionModel", "EmbeddingModel", "split_model_spec", "is_secondary_observation"]

@@ -25,6 +25,7 @@ class _ChunkWriter:
         self.first_index, self.origin_ns = first_index, origin_ns
         self.shape = tuple(shape[:2])
         self.count = 0
+        self.last_capture_ns = origin_ns
         self.failed = False
         self.container = self.timings = None
         try:
@@ -54,6 +55,7 @@ class _ChunkWriter:
         self.timings.write(f"{capture_ns}\n")
         self.timings.flush()
         self.count += 1
+        self.last_capture_ns = capture_ns
 
     def finish(self) -> CameraChunk:
         for packet in self.stream.encode():
@@ -65,7 +67,9 @@ class _ChunkWriter:
         self.timings = None
         self.partial_path.replace(self.path)
         self.partial_timing_path.replace(self.timing_path)
-        return CameraChunk(self.path, self.timing_path, self.first_index, self.count)
+        return CameraChunk(self.path, self.timing_path, self.first_index, self.count,
+                           (self.last_capture_ns - self.origin_ns) / 1e9,
+                           self.path.stat().st_size + self.timing_path.stat().st_size)
 
     def preserve(self):
         """Close best-effort and retain all written input, including partial files."""

@@ -2,23 +2,20 @@
 
 本文件維護批次入口、source／group 狀態、媒體傳輸、時鐘與資料保留的跨層契約。模組依賴及設定交易見 [架構與交互邊界](architecture.md)，節點宣告見 [節點 SDK](node-sdk.md)；操作及驗證分別見 [操作指引](operations.md) 與 [批次驗證](batch-validation.md)。
 
-## 分析批次與相容入口
+## 分析批次
 
 工作台以同一批次入口啟動勾選來源；完整請求型別及錯誤仍由 [API](../../../../backend/src/server/api/runs.py) 與 [requests.py](../../../../backend/src/server/types/requests.py) 維護。
 
 | 入口 | 契約 |
 | --- | --- |
-| `POST /api/runs/batch` | 接受至少一個不重複的 `source_ids`；啟動全部指定來源，可混合影片及鏡頭，不套用舊群組來源數上限，也不要求 `multicamera_tracking` 能力 |
+| `POST /api/runs/batch` | 接受一或多個不重複的 `source_ids`，啟動全部指定來源，可混合影片及鏡頭 |
 | `GET /api/runs/batch/current` | 回傳目前批次的 `id` 與各來源 `runs` 快照 |
-| `POST /api/runs/batch/stop` | 取消本批所有來源的分析及播放並停止鏡頭擷取，不等待全部已捕捉影格完成分析 |
-
-舊的單來源 `POST /api/runs` 與 `/group` 系列保留相容契約；舊群組仍驗證同類型及 `multicamera_tracking` 能力，來源數受請求 Schema 與 `tracking.max_sources` 限制。這些限制不影響批次入口。
+| `POST /api/runs/batch/stop` | 取消本批所有來源的分析及播放並停止鏡頭擷取，無當前批次時回 `batch_not_found` |
+| `POST /api/runs/{run_id}/offer` | 建立個別來源的播放連線 |
 
 批次取消會讓鏡頭同時停止擷取及逐幀分析，影片則取消後續分析。仍在執行的工作先進入 `stopping`；終態仍須等待已開始、無法中途切斷的單次 prepare／推論／native read 及資源清理完成，但不繼續消化原始輸入 backlog。未分析或未播放的鏡頭原始輸入依資料保留規則保存，不能以原始檔案歸零判定取消是否成功。
 
 本批每個 run 都標記 `playback_cancelled`，包括分析已完成但仍在播放的工作，快照的 `playback_ready` 因此為 false；已完成的分析狀態不倒退成 `stopping`。媒體服務拒絕這些工作的新 offer、prime 及後續影格，關閉既有 peer，仍等 decoder 關閉後才釋放 media 租用。Client 以此取消狀態結束播放，重新整理或切換頁面也不能重連舊工作。
-
-相容的 `POST /api/runs/{run_id}/stop` 及 `POST /api/runs/group/stop` 仍保留鏡頭 finish 語意：先停止擷取，再完成已收到的分析與播放尾段；影片依原取消語意處理。工作台的「停止全部分析」使用批次取消入口，不使用這兩種 finish 入口。
 
 ## 工作與狀態擁有權
 
@@ -67,7 +64,7 @@ sequenceDiagram
   end
 ```
 
-影片由有界佇列承接；鏡頭擷取獨立寫入原始片段及時間索引，分析端依序讀取。完整模式與 `latest` 的取樣、遲到觀測及補償規則由 [推論修改指引](inference.md) 維護。
+影片解碼與分析並行，以有界 FIFO 佇列交接。預設 `input.queue_capacity` 為 1，佇列中最多保留一幀，解碼器另可持有一幀等待入列。這會限制較長的推論期間累積的已解碼影格，同時保留完整模式的逐幀順序和來源時間。鏡頭擷取獨立寫入原始片段及時間索引，分析端依序讀取。完整模式與 `latest` 的取樣、遲到觀測及補償規則由 [推論修改指引](inference.md) 維護。
 
 媒體讀取者的消費游標控制片段釋放；未消費時會形成背壓。分段排程、時鐘配對及連線維護由 [播放修改指引](playback.md) 維護。
 
@@ -77,15 +74,14 @@ sequenceDiagram
 
 首幀 ACK 前只保留 primed 首幀，不預取後續影格；ACK 後只對已有完整 metadata 的影格做有界預取，上限由 `PlaybackReader` 的程式常數維護。預取不代表已消費，由 `BufferedVideoTrack` 把影格交給播放傳輸時才推進消費游標。解碼讀取與 reader 關閉在同一 worker 依序完成，`PeerManager` 等待 `track.wait_closed()` 後才釋放來源的 media 租用，避免未完成的解碼仍使用原始片段時來源已可刪除。
 
-正常播完時，`mrt-clock` 的 `playback-ended` 攜帶該 peer 最後一幀的 `sequence` 與 `pts`。Client 等有效 RTP 呈現時鐘與同一筆精確 metadata 都匹配，更新畫面後回傳 `final-frame-presented`（相同 `sequence`／`pts`），再關閉播放；不能以固定延遲取代尾幀呈現確認。兩端保留有界等待，逾時或取消仍清理資源。舊 server 未附尾幀標記時，client 保留原有短暫收尾相容行為。清理中的 peer 工作由媒體管理器持有，重複釋放共用同一項工作，服務關閉也等待尚未完成的 decoder／peer 清理。
+正常播完時，`mrt-clock` 的 `playback-ended` 攜帶該 peer 最後一幀的 `sequence` 與 `pts`。Client 等有效 RTP 呈現時鐘與同一筆精確 metadata 都匹配，更新畫面後回傳 `final-frame-presented`（相同 `sequence`／`pts`），再關閉播放。沒有送出影格時，兩個欄位明確為 `null`，Client 直接結束播放。兩端保留有界等待，逾時或取消仍清理資源。清理中的 peer 工作由媒體管理器持有，重複釋放共用同一項工作，服務關閉也等待尚未完成的 decoder／peer 清理。
 
 ## 控制狀態與同步
 
 | 通道 | 資料與用途 |
 | --- | --- |
 | HTTP | 使用者來源／設定操作、啟停工作、必要資源載入及 WebRTC signaling；狀態查詢介面保留供其他呼叫端使用 |
-| WebSocket `/api/updates` | 工作台共用的能力、來源、目前批次／工作及設定 revision；首次完整同步，之後只推送改變的領域或工作 |
-| WebSocket `/api/runs/{run_id}/updates` | 相容的單工作狀態、事件與進度；工作台不另為每一路建立此連線 |
+| WebSocket `/api/updates` | 工作台共用的能力、來源、目前批次及設定 revision，首次完整同步，之後只推送變更 |
 | WebRTC video | 原始視訊，不內嵌標註 |
 | `mrt-clock` DataChannel | 同影格 metadata、播放時鐘與控制訊息 |
 
@@ -96,6 +92,10 @@ sequenceDiagram
 Server 的觀察者共用有界最新快照，沒有變更就不傳送應用訊息；慢連線合併中間進度，不堆積傳送佇列。這只合併控制狀態，逐幀視訊與精確 metadata 仍依原契約傳送。設定 revision 與 GET／PUT 的版本一致，只有檔案變動才重新讀取計算；client 僅在 revision 改變且編輯器可見、沒有未存草稿時載入新文件，隱藏時延後、草稿保留供使用者處理。
 
 ## 資料保存與清理
+
+鏡頭在每次讀取新影格前量測暫存所在磁碟。可用空間降至 `input.camera_reserve_mb`（預設 512 MiB，可設正整數）時停止新擷取，封存最後一段，讓已收到的輸入正常分析與播放。若開始即達門檻，工作回報 `spool_low_space`。多程序共用磁碟時，其他寫入仍可能先耗盡空間，實際寫滿會回報 `spool_disk_full`。
+
+鏡頭工作快照的 `camera_storage` 提供已封存且待釋放片段的位元組數、最新封存時間與分析進度的秒差、擷取時量測的剩餘位元組數，以及是否因預留門檻而停止。尚在寫入的片段會在封存後計入。工作台每路鏡頭顯示這些值。
 
 | 資料 | 擁有者與位置 | 釋放規則 |
 | --- | --- | --- |

@@ -25,11 +25,11 @@ class WorkbenchState:
             if not force and self._snapshot is not None and now - self._sampled_at < SNAPSHOT_INTERVAL_SECONDS:
                 return self._snapshot
             # Match admission's lock order so a sample cannot pair a new batch
-            # with the previous single run or configuration capabilities.
+            # with previous configuration capabilities.
             with self.service.runs.lock:
                 batch = self.service.current_batch()
                 snapshot = dict(status=self.service.status(), sources=self.service.sources.list(),
-                                batch=batch, run=None if batch else self.service.current_run(),
+                                batch=batch,
                                 pipeline_revision=self.service.pipeline.revision())
             self._snapshot, self._sampled_at = snapshot, now
             return snapshot
@@ -53,6 +53,4 @@ def changed_state(previous, current):
         runs = [run for run in batch["runs"] if before[run["id"]] != run]
         if runs:
             changed["runs"] = runs
-    if current["run"] != previous["run"]:
-        changed["run"] = current["run"]
     return changed

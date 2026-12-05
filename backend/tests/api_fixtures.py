@@ -5,11 +5,9 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-import cv2
-import numpy as np
 from fastapi.testclient import TestClient
 from node_fixtures import NodeAnalyzer
-from runtime_fixtures import ensure_fixture_assets, runtime_settings
+from runtime_fixtures import ensure_fixture_assets, runtime_settings, write_test_video
 from server.app import create_app
 from server.core.config import Settings
 from server.types.components import (
@@ -111,9 +109,6 @@ class ApiFixture:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.settings = runtime_settings(self.root, max_upload_mb=1)
-        self.model_path = self.root / "nodes" / "yolo_detection" / "resources" / "yolo26n.pt"
-        self.model_path.parent.mkdir(parents=True, exist_ok=True)
-        self.model_path.write_text("fake model; never loaded", encoding="utf-8")
         self.entered = None
         self.release = None
         self.instances = []
@@ -127,16 +122,7 @@ class ApiFixture:
         ensure_fixture_assets(self.app)
         self.client = TestClient(self.app)
         self.client.__enter__()
-        video_path = self.root / "fixture.avi"
-        writer = cv2.VideoWriter(str(video_path), cv2.VideoWriter_fourcc(*"MJPG"),
-                                 30.0, (64, 48))
-        if not writer.isOpened():
-            raise RuntimeError("OpenCV could not create the test video")
-        try:
-            for value in range(6):
-                writer.write(np.full((48, 64, 3), 30 + value * 20, dtype=np.uint8))
-        finally:
-            writer.release()
+        video_path = write_test_video(self.root / "fixture.avi", range(30, 150, 20))
         self.video = video_path.read_bytes()
 
     def tearDown(self):
@@ -151,20 +137,21 @@ class ApiFixture:
         return response.json()
 
     def start(self, source_id, frame_stride=2):
-        response = self.client.post("/api/runs", json={
-            "source_id": source_id, "confidence": 0.35, "frame_stride": frame_stride,
+        response = self.client.post("/api/runs/batch", json={
+            "source_ids": [source_id], "confidence": 0.35, "frame_stride": frame_stride,
         })
         self.assertEqual(response.status_code, 201, response.text)
-        return response.json()
+        return response.json()["runs"][0]
 
     def wait_for(self, run_id, states, timeout=4):
         deadline = time.monotonic() + timeout
         last = None
         while time.monotonic() < deadline:
-            response = self.client.get(f"/api/runs/{run_id}")
+            response = self.client.get("/api/runs/batch/current")
             self.assertEqual(response.status_code, 200, response.text)
-            last = response.json()
-            if last["state"] in states:
+            batch = response.json()
+            last = next((run for run in batch["runs"] if run["id"] == run_id), None) if batch else None
+            if last is not None and last["state"] in states:
                 return last
             time.sleep(0.01)
         self.fail(f"Run did not reach {states}: {last}")

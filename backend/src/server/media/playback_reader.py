@@ -76,6 +76,9 @@ class PlaybackReader:
         if self._stopped.is_set():
             return
         self._stopped.set()
+        cancel_seek = getattr(self.reader, "cancel_seek", None)
+        if cancel_seek is not None:
+            cancel_seek()
         for worker, _ in self._pending.values():
             worker.cancel()
         self._pending.clear()
