@@ -7,9 +7,8 @@
 - 查 Ultralytics YOLO 的追蹤器、API 或參數時，優先用 `yolo_docs` 查公開的 `ultralytics/ultralytics` 儲存庫。涉及最新功能、預設值或版本差異時，對照 [Ultralytics 官網即時文件索引](https://docs.ultralytics.com/llms.txt) 與專案已安裝版本。
 - 若當前工作階段尚未載入 `yolo_docs`，可用 `gitmcp` 查同一公開儲存庫，並直接核對原廠文件。
 
-## 私人通用 skills
+## 本地共用 skills
 
-- 固定帳戶 `s711482308-crypto`、私人儲存庫 `s711482308-crypto/project-skills`；設定在 [.codex/remote-skills.json](.codex/remote-skills.json)。
-- 讀取一律使用 `python .codex/scripts/read-remote-skills.py`。以 `--list` 列出已核對版本的檔案路徑及 blob ID，以 `--path <路徑>` 讀單檔。帳戶、儲存庫或 `private=true` 核對失敗即停。
-- 直接使用既有 GitHub 憑證；不輸出憑證、不交給 GitMCP、不改權限。一般讀取只留記憶體，不 clone 或使用舊副本。
-- 預設唯讀；僅使用者明確指定同步此私人儲存庫時才更新，必要驗證暫存限本專案內並於完成後清除。MRT 專案不推送。
+- 依任務從 [本地共用 skills](.agents/skills/) 選擇並讀取對應的 `SKILL.md`。技能入口與支援檔都在專案內，可離線讀取。
+- 完整說明見 [共用技能手冊](docs/skills/README.md)。
+- 共用 skills 來自私人儲存庫。MRT 專案不推送。

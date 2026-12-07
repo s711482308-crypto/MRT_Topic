@@ -7,6 +7,8 @@ description: 開發、操作或檢查 MRT 本機影片與攝影機分析工作�
 
 `backend/server.py` 啟動 FastAPI，`frontend/src/main.ts` 載入工作台。節點套件在 `nodes/`，目前接線與預設值見 [pipeline.json](../../../assets/backend/pipeline.json)。分析結果只留在記憶體，未用完的鏡頭原始片段須保留。
 
+需要通用開發與驗證方法時，依任務讀取[本地共用 skills](../) 中對應的 `SKILL.md`。
+
 | 任務 | 指引 |
 | --- | --- |
 | 啟停、環境與測試命令 | [操作](references/operations.md) |

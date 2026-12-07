@@ -18,13 +18,8 @@ MRT 在本機分析影片與鏡頭輸入。後端依節點圖執行模型，工�
 | 升級 RTC 依賴或排查 STUN 關閉競態 | [RTC 相容與交易回歸](references/rtc-compatibility.md) |
 | 驗收自訂節點或多來源批次 | [節點擴充驗證](references/node-extension-validation.md)、[多來源與混合批次驗證](references/batch-validation.md) |
 
-## 私人共用技能
+## 本地共用技能
 
-在專案根目錄執行下列命令。第一行核對帳戶、私人儲存庫與讀取權限，列出該版本的檔案路徑與 blob ID。第二行讀取單一檔案，可將 `README.md` 換成清單中的技能路徑。
+依工作情境查閱[共用技能手冊](../README.md)。Codex 使用[專案內的技能目錄](../../../.agents/skills/)，可離線讀取技能入口和附檔。
 
-```powershell
-python .codex/scripts/read-remote-skills.py --list
-python .codex/scripts/read-remote-skills.py --path README.md
-```
-
-[來源設定](../../../.codex/remote-skills.json) 指定私人儲存庫。[讀取程式](../../../.codex/scripts/read-remote-skills.py) 使用既有 GitHub 憑證，在記憶體內讀取通過核對的版本。私人來源同步與兩份 MRT 文件的維護規則見 [專案指引](../../../AGENTS.md)。
+本地副本取自私人共用技能來源的提交 `e8e28f34faf5f971bbb5c83ed7cbc612b0ad2c1a`。
