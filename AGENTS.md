@@ -11,4 +11,4 @@
 
 - 依任務從 [本地共用 skills](.agents/skills/) 選擇並讀取對應的 `SKILL.md`。技能入口與支援檔都在專案內，可離線讀取。
 - 完整說明見 [共用技能手冊](docs/skills/README.md)。
-- 共用 skills 來自私人儲存庫。MRT 專案不推送。
+- 共用 skills 來自私人儲存庫。
