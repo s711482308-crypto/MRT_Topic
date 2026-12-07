@@ -26,6 +26,13 @@ coverage.xml
 /assets/backend/sources/
 /assets/backend/input-cache/
 
+# Local presentations and generated assets
+/output/
+/.mrt-*/
+*.ppt
+*.pptx
+*.pptm
+
 # Local settings and logs
 .env
 .env.local

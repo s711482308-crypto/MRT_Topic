@@ -6,7 +6,7 @@
 
 預設人物分支使用 OpenMMLab 的 RTMDet-m person（`rtmdet-m-person.onnx`），以 640×640 輸入產生原圖座標的人物框與信心分數。`detect.confidence` 設為 0.30，設為 `null` 可沿用工作門檻。`track.minimum_new_confidence` 設為 0.40，決定哪些一般人物框可建立新 ID。低於建號門檻的候選只能接續近期軌跡。追蹤結果供持有人關聯與動作辨識，符合資格的觀測也供 OSNet 裁切。[原廠模型與權重](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose#-pipeline-performance-)
 
-武器候選分支使用 `best.pt`，類別依權重順序為 `gun`（槍械）、`heavy-weapon`（重型武器）、`knife`（刀）。更換武器權重時，依新模型的類別同步更新 `weapon_detect` 的 `labels` 與 `metadata.classes`。持有人節點的 `objects` 接收同影格的 `DetectionBatch`。舊流程省略 `objects` 時，改從人物追蹤結果取出物品。
+武器候選分支使用 `best.pt`，類別依權重順序為 `gun`（槍械）、`heavy-weapon`（重型武器）、`knife`（刀）。`weapon_detect.config.confidence` 預設為 0.25，單獨控制武器分支。降低門檻會保留較低信心的候選，這些候選仍需依影格複核。更換武器權重時，依新模型的類別同步更新 `weapon_detect` 的 `labels` 與 `metadata.classes`。持有人節點的 `objects` 接收同影格的 `DetectionBatch`。舊流程省略 `objects` 時，改從人物追蹤結果取出物品。
 
 人物與物品都用 `object_detection` 接收模型。啟用的人物標籤決定節點是否公告 `person_detection`。持有人節點回傳當幀的 `weapon_detected` 與具有期限的 `marked`，警示節點設定兩種證據如何影響警示。
 

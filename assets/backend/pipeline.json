@@ -52,7 +52,7 @@
       },
       {
         "config": {
-          "confidence": 0.3,
+          "confidence": 0.25,
           "labels": [
             "gun",
             "heavy-weapon",
